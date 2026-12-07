@@ -1,7 +1,7 @@
 # Conceptual examples for review — CRDs not installed until M1.
 # apiVersion/kind match docs/CRDS.md
 ---
-apiVersion: helmrail.dataknife.ai/v1alpha1
+apiVersion: bolster.dataknife.ai/v1alpha1
 kind: SandboxProfile
 metadata:
   name: restricted
@@ -15,7 +15,7 @@ spec:
       toNamespace: inference
       ports: [{ port: 8000, protocol: TCP }]
 ---
-apiVersion: helmrail.dataknife.ai/v1alpha1
+apiVersion: bolster.dataknife.ai/v1alpha1
 kind: DependencyBundle
 metadata:
   name: cluster-vllm-egress
@@ -24,7 +24,7 @@ spec:
     - name: OPENAI_BASE_URL
       value: http://vllm.inference.svc.cluster.local:8000/v1
 ---
-apiVersion: helmrail.dataknife.ai/v1alpha1
+apiVersion: bolster.dataknife.ai/v1alpha1
 kind: AgentClass
 metadata:
   name: hermes-cluster-vllm
@@ -38,7 +38,7 @@ spec:
   dependencyRefs:
     - cluster-vllm-egress
 ---
-apiVersion: helmrail.dataknife.ai/v1alpha1
+apiVersion: bolster.dataknife.ai/v1alpha1
 kind: AgentFleet
 metadata:
   name: devops
@@ -46,7 +46,7 @@ spec:
   classRef: hermes-cluster-vllm
   replicas: 2
 ---
-apiVersion: helmrail.dataknife.ai/v1alpha1
+apiVersion: bolster.dataknife.ai/v1alpha1
 kind: AgentTask
 metadata:
   name: example-ephemeral

@@ -3,9 +3,9 @@ FROM rust:1.87-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
-RUN cargo build --release -p helmrail-operator
+RUN cargo build --release -p bolster-operator
 
 FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=builder /src/target/release/helmrail-operator /usr/local/bin/helmrail-operator
+COPY --from=builder /src/target/release/bolster-operator /usr/local/bin/bolster-operator
 USER nonroot:nonroot
-ENTRYPOINT ["/usr/local/bin/helmrail-operator"]
+ENTRYPOINT ["/usr/local/bin/bolster-operator"]

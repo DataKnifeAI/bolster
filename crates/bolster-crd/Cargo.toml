@@ -1,9 +1,9 @@
 [package]
-name = "helmrail-crd"
+name = "bolster-crd"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Helmrail Kubernetes CRD types (v1alpha1 sketch)"
+description = "Bolster Kubernetes CRD types (v1alpha1 sketch)"
 
 [dependencies]
 serde = { workspace = true }

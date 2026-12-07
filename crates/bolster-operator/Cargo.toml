@@ -1,16 +1,16 @@
 [package]
-name = "helmrail-operator"
+name = "bolster-operator"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Helmrail Kubernetes operator (bootstrap stub)"
+description = "Bolster Kubernetes operator (bootstrap stub)"
 
 [[bin]]
-name = "helmrail-operator"
+name = "bolster-operator"
 path = "src/main.rs"
 
 [dependencies]
-helmrail-crd = { workspace = true }
+bolster-crd = { workspace = true }
 anyhow = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

@@ -2,13 +2,13 @@
 
 ## Codename
 
-**Helmrail** — control plane rail for the agent fleet.
+**Bolster** — control plane rail for the agent fleet.
 
 Fits DataKnife Greek naming:
 
 - **Coldberth** — road / local Hermes+vLLM
 - **Fleetshade** — survey / observe the fleet
-- **Helmrail** — command / deploy and direct the fleet
+- **Bolster** — command / deploy and direct the fleet
 
 ## Why Rust (and when not to)
 
@@ -27,7 +27,7 @@ Fits DataKnife Greek naming:
 2. Common options (model endpoint, sandbox profile, dependency bundles) are **typed CRD fields**
 3. Submit an `AgentTask` and get an **ephemeral worker** that runs and terminates
 4. Point model traffic at **in-cluster or network vLLM** without editing opaque blobs
-5. Fleetshade can read Helmrail status (labels/conditions) without a special protocol v1
+5. Fleetshade can read Bolster status (labels/conditions) without a special protocol v1
 
 ## Milestones
 
@@ -35,7 +35,7 @@ Fits DataKnife Greek naming:
 
 - [x] Repository, Apache-2.0 license, README
 - [x] Architecture + CRD sketch
-- [x] Rust workspace skeleton (`helmrail-crd`, `helmrail-operator`)
+- [x] Rust workspace skeleton (`bolster-crd`, `bolster-operator`)
 - [x] Makefile + CI (lint/test workflows, `make ci`)
 
 ### M1 — CRDs + empty reconciler
@@ -94,4 +94,4 @@ When reviewing this bootstrap, confirm:
 2. CRD split (class / agent / fleet / task / sandbox / deps)
 3. Hermes via adapter vs owning Pods day one
 4. Rust learning pace vs M1–M2 scope
-5. API group name: `helmrail.dataknife.ai` (provisional)
+5. API group name: `bolster.dataknife.ai` (provisional)
