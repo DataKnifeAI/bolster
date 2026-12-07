@@ -40,7 +40,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "helmrail-crd"
+name = "bolster-crd"
 version = "0.1.0"
 dependencies = [
  "schemars",
@@ -49,11 +49,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "helmrail-operator"
+name = "bolster-operator"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "helmrail-crd",
+ "bolster-crd",
  "tokio",
  "tracing",
  "tracing-subscriber",

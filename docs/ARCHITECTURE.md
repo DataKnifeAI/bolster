@@ -18,7 +18,7 @@ Existing pieces cover slices of this:
 | Fleetshade | Observability / status board | Create or direct agents |
 | hermes-agent-operator | One Hermes StatefulSet + config.raw | Fleet director, typed model/sandbox, ephemeral workers |
 
-**Helmrail** is the missing command layer.
+**Bolster** is the missing command layer.
 
 ## Design principles
 
@@ -30,7 +30,7 @@ Existing pieces cover slices of this:
 4. **Sandbox is a profile** — named, reusable, not ad-hoc annotations
 5. **Escape hatch last** — typed fields first; `raw` / unstructured overlays for power users
 6. **Runtime adapters** — Hermes is the first adapter; Cursor/Coder and custom images come later
-7. **Observe via Fleetshade** — Helmrail emits status; Fleetshade remains the board
+7. **Observe via Fleetshade** — Bolster emits status; Fleetshade remains the board
 
 ## Logical components
 
@@ -57,8 +57,8 @@ Existing pieces cover slices of this:
 
 ## Cluster shape (target)
 
-- **Helmrail operator** Deployment (Rust, `kube-rs`)
-- CRDs in group `helmrail.dataknife.ai` (provisional)
+- **Bolster operator** Deployment (Rust, `kube-rs`)
+- CRDs in group `bolster.dataknife.ai` (provisional)
 - Per-agent: Pod/Job/StatefulSet (adapter-chosen), ServiceAccount, NetworkPolicy, Secrets refs
 - Optional: director Service (HTTP/gRPC) for non-GitOps task submission later
 
@@ -83,7 +83,7 @@ Bundles can mean: env injection only, sidecar, external Service reference, or PV
 
 Aligned with Hermes’ own guidance: **OS/cluster isolation is the real boundary**.
 
-Helmrail owns:
+Bolster owns:
 
 - NetworkPolicy templates (DNS + allowlisted CIDRs/namespaces/ports — including internal vLLM)
 - RuntimeClass (gVisor / Kata when available)
