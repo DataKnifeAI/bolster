@@ -9,8 +9,9 @@ Names and fields will move during M1–M2; this is the contract for review.
 
 Reusable preset. Instances should stay thin.
 
-`runtime` is the **pod** adapter (`hermes` → child `HermesAgent`, `custom` →
-raw image). CLI ACP is `acp.backend`, not a third runtime.
+`runtime` is the **pod** adapter (`hermes` → Bolster-owned StatefulSet of
+`nousresearch/hermes-agent`, `custom` → raw image). CLI ACP is `acp.backend`,
+not a third runtime. Do not emit `HermesAgent` CRs.
 
 ```yaml
 apiVersion: bolster.dataknife.ai/v1alpha1
@@ -171,15 +172,19 @@ All Bolster CRs should expose:
 - Labels: `bolster.dataknife.ai/class`, `bolster.dataknife.ai/fleet`, `bolster.dataknife.ai/runtime`
 - Durable agents should surface a client URL (Webapp) when `gateway.webapp` is set
 
-## Mapping from hermes-agent-operator
+## Mapping from hermes-agent-operator (not used)
+
+What Hermeum would have owned, Bolster owns as native objects:
 
 | hermeum | Bolster |
 |---------|---------|
-| `HermesAgent` + `hermes.config.raw.model` | `AgentClass.spec.model` + hermes adapter |
-| Ingress / API 8642 | `common.gateway.apiServer` / `webapp` |
+| `HermesAgent` CR | `Agent` + `AgentClass` |
+| `hermes.config.raw.model` | `AgentClass.spec.model` |
+| StatefulSet / PVC `/opt/data` | M3 reconciler (Slice 0: `deploy/nprd-apps/`) |
+| Ingress / Webapp 9120 | `common.gateway.webapp` |
 | `security.networkPolicy` | `SandboxProfile` |
 | `searxng` / `camofox` | `DependencyBundle` (sidecar kind) |
-| `profiles` | still single-pod multi-persona — use multiple `Agent`s for true sub-agents |
+| `profiles` | multiple `Agent`s for true sub-agents |
 | *(missing)* | `AgentFleet`, `AgentTask`, `acp.backend` |
 
 ## Mapping from Coder / `dkai-agent` (retired)
@@ -188,5 +193,5 @@ All Bolster CRs should expose:
 |-----|---------|
 | Coder workspace | Durable `Agent` (gateway) |
 | `dkai-agent` + `agent worker start` | `acp.backend: cursor` (or plugin) on `AgentClass` |
-| `dkai-hermes` | `runtime: hermes` + `HermesAgent` |
+| `dkai-hermes` | `runtime: hermes` StatefulSet |
 | Inferge `CODER_TOKEN` create/start | Inferge claim → `AgentTask` |

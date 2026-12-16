@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: hermes
+spec:
+  selector:
+    app.kubernetes.io/name: hermes-gateway
+  ports:
+    - name: webapp
+      port: 9120
+      targetPort: webapp
+      protocol: TCP
