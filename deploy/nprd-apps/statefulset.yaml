@@ -26,7 +26,7 @@ spec:
           image: docker.io/nousresearch/hermes-agent:v1.0.4
           imagePullPolicy: IfNotPresent
           # Image ENTRYPOINT is entrypoint-dispatch.sh. Kubernetes `command`
-          # replaces that; `args` is `hermes gateway run`.
+          # replaces it. `args` matches `docker run … gateway run`.
           args: ["gateway", "run"]
           ports:
             - name: webapp
