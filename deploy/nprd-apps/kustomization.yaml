@@ -12,3 +12,4 @@ resources:
   - statefulset.yaml
   - service.yaml
   - ingress.yaml
+  - networkpolicy.yaml
