@@ -48,6 +48,10 @@ Rust is a fit here (memory-safe long-lived controllers, solid `kube` ecosystem).
 loop not implemented yet. First runtime proof is `deploy/nprd-apps/` (Slice 0):
 the same StatefulSet the reconciler will own, not a third-party operator.
 
+GitHub `main` mirrors to [dk-raas/dkai/agents/bolster](https://gitlab.com/dk-raas/dkai/agents/bolster).
+That pipeline publishes `library/bolster-operator` to Harbor and applies the
+gateway overlay on nprd-apps.
+
 ## Quick map
 
 ```

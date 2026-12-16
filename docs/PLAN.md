@@ -58,9 +58,10 @@ fine; the CRD API stays the contract.
 
 Prove the **same objects** the operator will later reconcile. No Hermeum chart.
 
-- [ ] `deploy/nprd-apps/` in this repo: Namespace, ConfigMap, StatefulSet
+- [x] `deploy/nprd-apps/` in this repo: Namespace, ConfigMap, StatefulSet
       (`nousresearch/hermes-agent`, `gateway run`), PVC, Service 9120, Traefik Ingress
-- [ ] Fleet overlay in gitops-dev copies that path onto **nprd-apps**
+- [ ] GitHub `main` → GitLab `dk-raas/dkai/agents/bolster` → Harbor operator image
+      + `kubectl apply -k deploy/nprd-apps` on **nprd-apps**
 - [ ] Webapp published (HTTPS + session token); Desktop **Remote machine** Test
       passes HTTP and WebSocket
 - [ ] Laptop closed: cron / session on the gateway continues

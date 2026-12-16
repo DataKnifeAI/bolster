@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: fmt + clippy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: make vet
+        run: make vet
+
+  test:
+    name: cargo test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: make test
+        run: make test
+
+  manifests:
+    name: kustomize
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Render nprd-apps overlay
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq kubectl
+          kubectl kustomize deploy/nprd-apps >/tmp/bolster-nprd.yaml
+          grep -q 'kind: StatefulSet' /tmp/bolster-nprd.yaml
+          if grep -Eq 'kind:[[:space:]]*(HermesAgent|HelmChart)' /tmp/bolster-nprd.yaml; then
+            echo "Slice 0 must not emit HermesAgent or HelmChart"
+            exit 1
+          fi
+
+  push-to-gitlab:
+    name: Push to GitLab
+    uses: DataKnifeAI/github-workflows/.github/workflows/reusable-gitlab-mirror-push.yml@main
+    needs:
+      - lint
+      - test
+      - manifests
+    if: >-
+      always() &&
+      needs.lint.result == 'success' &&
+      needs.test.result == 'success' &&
+      needs.manifests.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    secrets: inherit
+    with:
+      gitlab_mirror_path: dk-raas/dkai/agents/bolster
