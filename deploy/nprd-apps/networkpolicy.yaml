@@ -1,0 +1,26 @@
+# Traefik may hit Webapp 9120. Nodes (kubelet probes) on the nprd InternalIP LAN.
+# trusted_proxies is X-Forwarded-Proto only; session token is the auth gate.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-ingress
+  namespace: hermes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: hermes-gateway
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rke2-traefik
+        - ipBlock:
+            cidr: 192.168.14.0/24
+      ports:
+        - protocol: TCP
+          port: 9120

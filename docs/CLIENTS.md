@@ -1,8 +1,8 @@
 # Clients, gateway, ACP
 
-Bolster is the **command plane**. Clients never own work. A durable Hermes
-**gateway** on the cluster does. When a laptop sleeps or a session moves to
-phone, the gateway keeps running.
+Bolster is the **command plane and the Hermes runtime**. Clients never own
+work. A durable Hermes **gateway** on the cluster does. When a laptop sleeps
+or a session moves to phone, the gateway keeps running.
 
 ## Layers
 
@@ -10,34 +10,34 @@ phone, the gateway keeps running.
 Desktop / Laptop / Mobile / Inferge
         │  reconnect / claim / chat
         ▼
-   Hermes Gateway (always-on Agent)     ← child HermesAgent (hermeum)
+   Hermes Gateway (always-on Agent)     ← Bolster StatefulSet
         │  ACP / plugins / tools
         ▼
    Backends: Cursor, GitHub, Codex, Claude Code,
              Antigravity, Hermes, xAI, vLLM, Nous
         ▲
         │  class / sandbox / task
-   Bolster (command)     Inferge (board)     Hamon (observe)
+   Bolster (runtime + command)     Inferge (board)     Hamon (observe)
 ```
 
 | Layer | Product | Job |
 |-------|---------|-----|
 | Client | Hermes Desktop **Settings → Machines**, Webapp, phone | Attach, switch machine |
-| Runtime | [hermeum/hermes-agent-operator](https://github.com/hermeum/hermes-agent-operator) `HermesAgent` | Gateway + PVC + Webapp / `hermes serve` |
-| Command | **Bolster** | Class, fleet, task, sandbox, deps |
+| Runtime + command | **Bolster** | Gateway pod, class, fleet, task, sandbox, deps |
 | Intake | [Inferge](https://github.com/DataKnifeAI/inferge) | Issues → board → claim → `AgentTask` |
 | Observe | [Hamon](https://github.com/DataKnifeAI/hamon) | Status only; never steers |
 | Inference | [Billet](https://github.com/DataKnifeAI/billet) / cluster vLLM / cloud | Model weights, not workers |
 
-Hermeum’s UI (optional) writes `HermesAgent` CRs. Desktop **Machines** is the
-*client* registry. Neither is Bolster.
+Desktop **Machines** is the *client* registry (`gateway-connections.json`).
+Bolster does not auto-register pods there. There is no Hermeum operator in
+this stack.
 
 ## Durable Agent = gateway
 
-An `Agent` is a long-lived gateway pod (`runtime: hermes` → child
-`HermesAgent`). It must expose the Webapp / `hermes serve` path so Desktop can
-add a **Remote machine** (HTTPS + session token or sign-in). Test must pass
-HTTP **and** WebSocket `/api/ws`.
+An `Agent` is a long-lived gateway pod (`runtime: hermes` → StatefulSet of
+`nousresearch/hermes-agent`, command `gateway run`). It must expose the Webapp
+on **9120** so Desktop can add a **Remote machine** (HTTPS + session token or
+sign-in). Test must pass HTTP **and** WebSocket `/api/ws`.
 
 Clients:
 
@@ -55,7 +55,7 @@ the model (or ACP server) lives on `AgentClass`:
 
 ```yaml
 spec:
-  runtime: hermes          # always the Hermes image / HermesAgent
+  runtime: hermes          # Bolster-owned Hermes image
   acp:
     backend: cursor        # none | cursor | github | codex | claude-code | antigravity | hermes
   model:
@@ -93,14 +93,16 @@ is the same: Inferge never talks to Coder.
 |-----|-------------|
 | Coder workspace as agent host | Durable `Agent` (Hermes gateway) |
 | `dkai-agent` (`agent worker start`) | ACP / plugin on the gateway class |
-| `dkai-hermes` (Hermes in Coder) | Same `HermesAgent` Bolster already owns |
+| `dkai-hermes` (Hermes in Coder) | `runtime: hermes` StatefulSet |
 | Inferge `CODER_TOKEN` berth | Inferge claim → `AgentTask` |
+| `HermesAgent` / hermeum operator | Bolster-owned gateway objects |
 
 Coder may remain in gitops-dev as a **human** CDE. It is not required for
 agents and Bolster will not grow a Coder adapter.
 
 ## GitOps
 
-Install the Hermeum operator and the first gateway via
-[gitops-dev](https://github.com/DataKnifeAI/gitops-dev). rancher-deploy stays
-cluster IaC. Bolster’s own Helm/kustomize lands at M5.
+Slice 0 manifests live in [`deploy/nprd-apps/`](../deploy/nprd-apps/). Fleet
+applies them on **nprd-apps** via gitops-dev (copy, not a Hermeum chart).
+rancher-deploy stays cluster IaC. The operator install lands at M5; until then
+the hand-rolled StatefulSet **is** the runtime.

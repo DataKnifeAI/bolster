@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gateway
+  namespace: hermes
+spec:
+  serviceName: gateway
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hermes-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hermes-gateway
+        app.kubernetes.io/part-of: bolster
+    spec:
+      securityContext:
+        fsGroup: 10000
+        runAsUser: 10000
+        runAsGroup: 10000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: hermes
+          image: docker.io/nousresearch/hermes-agent:v1.0.4
+          imagePullPolicy: IfNotPresent
+          command: ["gateway", "run"]
+          ports:
+            - name: webapp
+              containerPort: 9120
+              protocol: TCP
+          env:
+            - name: HERMES_HOME
+              value: /opt/data
+            - name: HERMES_UID
+              value: "10000"
+            - name: HERMES_GID
+              value: "10000"
+          envFrom:
+            - secretRef:
+                name: hermes-gateway-env
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
+            - name: config
+              mountPath: /opt/data/config.yaml
+              subPath: config.yaml
+              readOnly: true
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+          # HTTP /api/status may 401 once the session-token gate is on.
+          readinessProbe:
+            tcpSocket:
+              port: webapp
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: webapp
+            initialDelaySeconds: 60
+            periodSeconds: 30
+      volumes:
+        - name: config
+          configMap:
+            name: gateway-config
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: truenas-csi-nfs
+        resources:
+          requests:
+            storage: 10Gi

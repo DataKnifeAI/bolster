@@ -6,10 +6,10 @@
 
 Formerly **nauarchos** / **helmrail**.
 
-Rust Kubernetes **command plane**: classes, fleets, sandboxes, and on-demand
-tasks on top of always-on Hermes gateways. Clients (Hermes Desktop, laptop,
-mobile) reconnect; work stays on the cluster. CLI ACP (Cursor, GitHub, Codex,
-Claude Code, Antigravity, Hermes, …) is a class field, not a Coder workspace.
+Rust Kubernetes **operator**: always-on Hermes gateways plus classes, fleets,
+sandboxes, and on-demand tasks. Clients (Hermes Desktop, laptop, mobile)
+reconnect; work stays on the cluster. CLI ACP (Cursor, GitHub, Codex, Claude
+Code, Antigravity, Hermes, …) is a class field, not a Coder workspace.
 
 | Sibling | Role |
 |---------|------|
@@ -17,16 +17,17 @@ Claude Code, Antigravity, Hermes, …) is a class field, not a Coder workspace.
 | [inferge](https://github.com/DataKnifeAI/inferge) | RSI board + claim queue (intake) |
 | [billet](https://github.com/DataKnifeAI/billet) | Local Hermes + vLLM stock |
 | [hamon](https://github.com/DataKnifeAI/hamon) | Observe-only status board |
-| **Bolster** | Deploy + direct (command) |
+| **Bolster** | Hermes runtime + command plane |
 
-Bolster does **not** replace [hermeum/hermes-agent-operator](https://github.com/hermeum/hermes-agent-operator).
-That operator provisions a single Hermes instance. Bolster sits above it:
-`runtime: hermes` creates child `HermesAgent` CRs. It **does** replace Coder
-and `dkai-agent` as the agent worker plane.
+Bolster **owns** the gateway pod (`nousresearch/hermes-agent`, Webapp 9120).
+It does **not** install [hermeum/hermes-agent-operator](https://github.com/hermeum/hermes-agent-operator)
+and does not create `HermesAgent` CRs. It **does** replace Coder and
+`dkai-agent` as the agent worker plane.
 
 ## Goals
 
 - **Always-on gateways** — Desktop / laptop / mobile are thin; the pod owns the session
+- **Own the runtime** — StatefulSet, PVC, Service, Ingress from `Agent` / `AgentClass`
 - **Scale** — many agents as first-class cluster resources
 - **ACP** — Cursor (and other CLI ACP) as the model backend on a Hermes class
 - **Intake** — Inferge claims become `AgentTask`s
@@ -43,7 +44,9 @@ Rust is a fit here (memory-safe long-lived controllers, solid `kube` ecosystem).
 
 ## Status
 
-**Design bootstrap** — architecture and CRD sketch checked in; operator reconcile loop not implemented yet. First runtime proof is a GitOps `HermesAgent` (Slice 0 in the plan), not Coder.
+**Design bootstrap** — architecture and CRD sketch checked in; operator reconcile
+loop not implemented yet. First runtime proof is `deploy/nprd-apps/` (Slice 0):
+the same StatefulSet the reconciler will own, not a third-party operator.
 
 ## Quick map
 
@@ -60,13 +63,13 @@ Inferge / Desktop / kubectl
          └── SandboxProfile  (network / runtime constraints)
          │
          ▼
-   HermesAgent (hermeum) — gateway + Webapp
+   StatefulSet nousresearch/hermes-agent — gateway + Webapp :9120
 ```
 
 ## Docs
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [CLIENTS.md](docs/CLIENTS.md) — Desktop, gateway, ACP, Inferge, retired Coder path
+- [CLIENTS.md](docs/CLIENTS.md) — Desktop, gateway, ACP, Inferge, retired Coder / hermeum path
 - [CRDS.md](docs/CRDS.md)
 - [PLAN.md](docs/PLAN.md)
 

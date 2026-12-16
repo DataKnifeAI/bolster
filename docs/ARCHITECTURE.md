@@ -8,7 +8,7 @@ workspace per job:
 - Host **always-on Hermes gateways** on local Kubernetes so work continues
   when Desktop, laptop, or mobile disconnects
 - Let those gateways speak **CLI ACP** (Cursor, GitHub, Codex, Claude Code,
-  Antigravity, Hermes, …) without a second operator
+  Antigravity, Hermes, …) without a second product
 - Attach **dependencies** (inference, search, browser, secrets, volumes)
 - **Direct** work from Inferge and from Desktop (`AgentTask`, `delegate_task`)
 - Prefer **sandboxing** and **typed common options** on the CRD
@@ -20,27 +20,29 @@ Existing pieces cover slices of this:
 | Billet | Local Hermes ↔ vLLM on a GPU host | Fleet, k8s lifecycle, tasks |
 | Hamon | Observability / status board | Create or direct agents |
 | Inferge | Issue board, triage, claim queue | Spawn / sandbox workers |
-| hermes-agent-operator | One Hermes StatefulSet + config.raw | Fleet director, typed model/sandbox, ephemeral workers, Inferge |
 | Coder / `dkai-agent` | *(retired for agents)* | — |
+| hermeum operator | Third-party `HermesAgent` controller | Not used here |
 
-**Bolster** is the missing command layer. It does **not** replace Hermeum,
-Inferge, Hamon, or Billet. It **does** replace Coder and `dkai-agent` as the
-place agents run.
+**Bolster** is the command **and** runtime operator for DataKnife agents. It
+replaces Coder / `dkai-agent` as the worker plane. It **owns** the Hermes
+gateway workload (StatefulSet, PVC `/opt/data`, Service, Ingress, Webapp
+9120). It does not install or wrap `hermeum/hermes-agent-operator`.
 
 See [CLIENTS.md](CLIENTS.md) for Desktop Machines, gateway persistence, and ACP.
 
 ## Design principles
 
-1. **Two planes**
-   - *Runtime plane* — how an agent pod runs (image, sandbox, mounts, NetworkPolicy)
-   - *Command plane* — which agents exist, what work they take, when workers spawn
+1. **One operator for agents**
+   - *Runtime* — how a Hermes gateway pod runs (image `nousresearch/hermes-agent`,
+     sandbox, mounts, NetworkPolicy, Webapp)
+   - *Command* — which agents exist, what work they take, when workers spawn
 2. **Clients are thin** — Desktop / laptop / mobile reconnect to a gateway; they do not own jobs
 3. **Classes over snowflakes** — `AgentClass` holds 80% of config; instances stay thin
 4. **ACP is a class field** — not a runtime enum and not a Coder template
-5. **Dependencies are resources** — declare bundles; the operator wires them (don’t hide sidecars only in raw YAML)
+5. **Dependencies are resources** — declare bundles; the operator wires them
 6. **Sandbox is a profile** — named, reusable, not ad-hoc annotations
-7. **Escape hatch last** — typed fields first; `raw` / unstructured overlays for power users
-8. **Runtime adapters** — `hermes` (child `HermesAgent`) and `custom`. No Coder adapter
+7. **Escape hatch last** — typed fields first; `raw` overlays for power users
+8. **Runtime adapters** — `hermes` (Bolster-owned Hermes gateway) and `custom`. No Hermeum child CR. No Coder adapter
 9. **Intake via Inferge** — board and verify stay there; Bolster turns claims into tasks
 10. **Observe via Hamon** — Bolster emits status; Hamon remains the board
 
@@ -56,7 +58,7 @@ Desktop / Mobile ──chat / delegate──►  Agent (durable gateway)
      ┌──────────────┼──────────────┐
      ▼              ▼              ▼
 DependencyBundle  SandboxProfile  RuntimeAdapter
-(vLLM, Cursor     (NP, RuntimeClass, (hermes → HermesAgent
+(vLLM, Cursor     (NP, RuntimeClass, (hermes → StatefulSet
  key, SearXNG)     egress)            | custom)
 ```
 
@@ -64,14 +66,15 @@ DependencyBundle  SandboxProfile  RuntimeAdapter
 
 - **Bolster operator** Deployment (Rust, `kube-rs`)
 - CRDs in group `bolster.dataknife.ai` (provisional)
-- Per durable agent: child `HermesAgent` (Hermeum), Service, Webapp Ingress/HTTPRoute, ServiceAccount, NetworkPolicy, Secret refs
+- Per durable agent: StatefulSet (`nousresearch/hermes-agent`, `gateway run`),
+  PVC `/opt/data`, Service (Webapp 9120), Ingress/HTTPRoute, ServiceAccount,
+  NetworkPolicy, Secret refs
 - Per task: assign to a warm gateway **or** ephemeral Job/Pod from the same class
-- Optional: director Service (HTTP/gRPC) for Inferge / non-GitOps task submit
-- GitOps overlay home: `gitops-dev` (Hermeum chart + first gateway before M1)
+- Optional: director Service for Inferge / non-GitOps task submit
+- GitOps: `deploy/` in this repo; Fleet overlay in `gitops-dev` copies that
+  shape onto **nprd-apps** (Slice 0) until the reconciler exists
 
 ## Inference & dependencies
-
-Customization of “where it comes from”:
 
 ```yaml
 # conceptual — see docs/CRDS.md
@@ -106,16 +109,7 @@ Hermes in-process approvals remain available via adapter config, but are not the
 - Multi-cluster federation
 - Full multi-tenant billing/quotas (start with namespace tenancy)
 - Replacing Billet or Hamon
-- Forking or rewriting hermes-agent-operator
+- Installing or wrapping `hermeum/hermes-agent-operator`
 - Coder / `dkai-agent` / `dkai-hermes` as an agent host
 - Building Inferge’s board or Hamon’s UI in this repo
-
-## Relation to a Rust rewrite of hermeum
-
-Rewriting hermes-agent-operator in Rust is **out of scope**. The `runtime: hermes`
-adapter:
-
-1. Creates child `HermesAgent` CRs (reuse hermeum), or
-2. Owns a minimal Hermes Pod spec itself
-
-Prefer (1) until we outgrow it.
+- Optional third-party dashboards (Hermeum NL UI) — Desktop Machines is the client
