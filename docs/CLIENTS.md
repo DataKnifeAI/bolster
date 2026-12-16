@@ -102,7 +102,8 @@ agents and Bolster will not grow a Coder adapter.
 
 ## GitOps
 
-Slice 0 manifests live in [`deploy/nprd-apps/`](../deploy/nprd-apps/). Fleet
-applies them on **nprd-apps** via gitops-dev (copy, not a Hermeum chart).
-rancher-deploy stays cluster IaC. The operator install lands at M5; until then
-the hand-rolled StatefulSet **is** the runtime.
+Slice 0 manifests live in [`deploy/nprd-apps/`](../deploy/nprd-apps/). GitHub
+`main` mirrors to [dk-raas/dkai/agents/bolster](https://gitlab.com/dk-raas/dkai/agents/bolster);
+GitLab CI applies them on **nprd-apps** (same pattern as Sayagaki). rancher-deploy
+stays cluster IaC. The operator install lands at M5; until then the hand-rolled
+StatefulSet **is** the runtime. Do not apply gitops-dev Hermeum overlays.

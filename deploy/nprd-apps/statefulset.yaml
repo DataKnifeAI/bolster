@@ -16,15 +16,18 @@ spec:
         app.kubernetes.io/part-of: bolster
     spec:
       securityContext:
-        fsGroup: 10000
         runAsUser: 10000
         runAsGroup: 10000
+        runAsNonRoot: true
+        fsGroup: 10000
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: hermes
           image: docker.io/nousresearch/hermes-agent:v1.0.4
           imagePullPolicy: IfNotPresent
-          command: ["gateway", "run"]
+          # Image ENTRYPOINT is entrypoint-dispatch.sh. Kubernetes `command`
+          # replaces it. `args` matches `docker run … gateway run`.
+          args: ["gateway", "run"]
           ports:
             - name: webapp
               containerPort: 9120

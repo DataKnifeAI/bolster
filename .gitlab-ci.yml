@@ -1,0 +1,168 @@
+# GitHub DataKnifeAI/bolster → gitlab.com/dk-raas/dkai/agents/bolster
+# Group CI vars (dk-raas/dkai): HARBOR_*
+# Project var: NPRD_APPS_KUBECONFIG (copy of sayagaki's nprd-apps kubeconfig).
+# Do not read FACELESS_CONFIG / PRD_APPS_KUBECONFIG — those route to prd-apps.
+
+stages:
+  - test
+  - docker
+  - deploy
+
+variables:
+  HARBOR_PROJECT: library
+  OPERATOR_IMAGE: bolster-operator
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
+  CARGO_TERM_COLOR: "always"
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+test:
+  stage: test
+  image: rust:1.89-bookworm
+  tags:
+    - kubernetes
+  variables:
+    KUBERNETES_CPU_REQUEST: "2"
+    KUBERNETES_CPU_LIMIT: "2"
+    KUBERNETES_MEMORY_REQUEST: "3Gi"
+    KUBERNETES_MEMORY_LIMIT: "4Gi"
+    CARGO_BUILD_JOBS: "2"
+  cache:
+    key:
+      files:
+        - Cargo.lock
+        - Cargo.toml
+      prefix: cargo
+    paths:
+      - .cargo/registry
+      - .cargo/git
+      - target
+  script:
+    - rustup component add rustfmt clippy
+    - make ci
+    - apt-get update && apt-get install -y --no-install-recommends kubectl
+    - |
+      kubectl kustomize deploy/nprd-apps >/tmp/bolster-nprd.yaml
+      grep -q 'kind: StatefulSet' /tmp/bolster-nprd.yaml
+      grep -q 'kind: NetworkPolicy' /tmp/bolster-nprd.yaml
+      if grep -Eq 'kind:[[:space:]]*(HermesAgent|HelmChart)' /tmp/bolster-nprd.yaml; then
+        echo "Slice 0 must not emit HermesAgent or HelmChart"
+        exit 1
+      fi
+
+.harbor-auth: &harbor-auth
+  - |
+    set -euo pipefail
+    if [ -z "${HARBOR_REGISTRY:-}" ] || [ -z "${HARBOR_PROJECT:-}" ]; then
+      echo "HARBOR_REGISTRY and HARBOR_PROJECT CI variables are required"
+      exit 1
+    fi
+    HARBOR_AUTH_USER="${HARBOR_USERNAME:-${HARBOR_USER:-}}"
+    if [ -n "$HARBOR_AUTH_USER" ] && [ -n "${HARBOR_PASSWORD:-}" ]; then
+      AUTH=$(printf '%s' "$HARBOR_AUTH_USER:$HARBOR_PASSWORD" | base64 | tr -d '\n')
+      mkdir -p ~/.docker
+      printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$HARBOR_REGISTRY" "$AUTH" > ~/.docker/config.json
+    else
+      echo "HARBOR_USERNAME/HARBOR_USER and HARBOR_PASSWORD are required to push"
+      exit 1
+    fi
+
+publish-operator:
+  stage: docker
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
+  tags:
+    - kubernetes
+  needs:
+    - test
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    KUBERNETES_CPU_REQUEST: "2"
+    KUBERNETES_CPU_LIMIT: "2"
+    KUBERNETES_MEMORY_REQUEST: "3Gi"
+    KUBERNETES_MEMORY_LIMIT: "4Gi"
+  before_script: *harbor-auth
+  script:
+    - |
+      set -euo pipefail
+      DEST="$HARBOR_REGISTRY/$HARBOR_PROJECT/$OPERATOR_IMAGE"
+      SHA_TAG="${CI_COMMIT_SHORT_SHA:-$CI_PIPELINE_ID}"
+      echo "Building $OPERATOR_IMAGE → $DEST (sha=$SHA_TAG)"
+      buildctl-daemonless.sh build \
+        --frontend dockerfile.v0 \
+        --local context=. \
+        --local dockerfile=. \
+        --opt filename=Dockerfile \
+        --import-cache type=registry,ref="$DEST:buildcache",ignore-error=true \
+        --export-cache type=registry,ref="$DEST:buildcache",mode=max \
+        --output type=image,name="$DEST:latest",push=true \
+        --output type=image,name="$DEST:$SHA_TAG",push=true
+
+deploy-gateway:
+  stage: deploy
+  image: alpine/k8s:1.31.5
+  tags:
+    - kubernetes
+  interruptible: false
+  resource_group: bolster-nprd
+  needs:
+    - test
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    KUBECONFIG: /tmp/kubeconfig
+  before_script:
+    - |
+      set -euo pipefail
+      CONTEXT="nprd-apps"
+      KC_RAW="${NPRD_APPS_KUBECONFIG:-}"
+      if [ -z "${KC_RAW}" ]; then
+        echo "Missing kubeconfig variable: NPRD_APPS_KUBECONFIG"
+        exit 1
+      fi
+      if printf '%s' "$KC_RAW" | base64 -d > "$KUBECONFIG" 2>/dev/null && grep -q 'apiVersion:' "$KUBECONFIG"; then
+        :
+      else
+        printf '%s\n' "$KC_RAW" > "$KUBECONFIG"
+      fi
+      chmod 600 "$KUBECONFIG"
+      export KUBECONFIG
+      if ! kubectl config use-context "$CONTEXT"; then
+        echo "Kubeconfig has no context $CONTEXT"
+        exit 1
+      fi
+      server="$(kubectl --context "$CONTEXT" config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+      case "$server" in
+        https://nprd-apps.dataknife.net:6443|https://nprd-apps.dataknife.net:6443/) ;;
+        *)
+          echo "Kubeconfig server is not the nprd-apps API"
+          exit 1
+          ;;
+      esac
+  script:
+    - |
+      set -euo pipefail
+      CONTEXT="nprd-apps"
+      echo "Applying deploy/nprd-apps (Hermes gateway, not the operator stub)"
+      kubectl --context "$CONTEXT" apply -k deploy/nprd-apps
+      if ! kubectl --context "$CONTEXT" -n hermes get secret hermes-gateway-env >/dev/null 2>&1; then
+        echo "Missing secret hermes/hermes-gateway-env (HERMES_DASHBOARD_SESSION_TOKEN). Create it out of band; Webapp fails closed without it."
+        exit 1
+      fi
+      kubectl --context "$CONTEXT" -n hermes rollout status statefulset/gateway --timeout=300s
+      unset SSL_CERT_FILE
+      for _ in 1 2 3 4 5 6 7 8 9 10; do
+        code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://hermes.dataknife.net/ || true)"
+        echo "https://hermes.dataknife.net -> $code"
+        case "$code" in
+          200|301|302|401|403) exit 0 ;;
+        esac
+        sleep 3
+      done
+      echo "Gateway HTTP did not respond"
+      exit 1

@@ -71,8 +71,9 @@ DependencyBundle  SandboxProfile  RuntimeAdapter
   NetworkPolicy, Secret refs
 - Per task: assign to a warm gateway **or** ephemeral Job/Pod from the same class
 - Optional: director Service for Inferge / non-GitOps task submit
-- GitOps: `deploy/` in this repo; Fleet overlay in `gitops-dev` copies that
-  shape onto **nprd-apps** (Slice 0) until the reconciler exists
+- GitOps: `deploy/` in this repo. GitHub `main` mirrors to
+  `gitlab.com/dk-raas/dkai/agents/bolster`; GitLab CI applies Slice 0 onto
+  **nprd-apps** until the reconciler exists. Do not install a Hermeum chart.
 
 ## Inference & dependencies
 

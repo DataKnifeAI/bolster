@@ -7,9 +7,10 @@ Hand-rolled objects that **M3 will reconcile**. No `HermesAgent`, no Hermeum cha
 | Cluster | nprd-apps |
 | Namespace | `hermes` |
 | Image | `nousresearch/hermes-agent:v1.0.4` |
-| Command | `gateway run` |
+| Command | image entrypoint + `args: [gateway, run]` |
 | Data | PVC `/opt/data` on `truenas-csi-nfs` |
 | Webapp | Service `gateway:9120` → Traefik `https://hermes.dataknife.net` |
+| CI | GitHub `main` → [GitLab bolster](https://gitlab.com/dk-raas/dkai/agents/bolster) → apply this overlay |
 
 ## Secret (not in git)
 
@@ -29,13 +30,15 @@ Webapp with `public_url` **fails closed** without a sign-in provider. Slice 0 us
 
 ConfigMap is mounted with `subPath` — bounce the gateway pod after editing `config.yaml`.
 
-## Apply (until Fleet)
+## Apply
+
+GitLab CI on `main` runs `kubectl --context nprd-apps apply -k deploy/nprd-apps`. Manual:
 
 ```bash
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
 
-Fleet copy lives in gitops-dev (same YAML, no HelmChart). Do not apply DataKnifeAI/gitops-dev#23 — that PR installed the Hermeum operator and is closed.
+Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
 ## Desktop
 
