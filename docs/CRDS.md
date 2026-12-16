@@ -9,29 +9,53 @@ Names and fields will move during M1–M2; this is the contract for review.
 
 Reusable preset. Instances should stay thin.
 
+`runtime` is the **pod** adapter (`hermes` → child `HermesAgent`, `custom` →
+raw image). CLI ACP is `acp.backend`, not a third runtime.
+
 ```yaml
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: AgentClass
 metadata:
-  name: hermes-cluster-vllm
+  name: hermes-gateway-cursor
 spec:
-  runtime: hermes          # hermes | cursor | custom
+  runtime: hermes          # hermes | custom
   image:
     repository: nousresearch/hermes-agent   # adapter default if omitted
     tag: latest
+  acp:
+    backend: cursor        # none | cursor | github | codex | claude-code | antigravity | hermes
   model:
-    provider: vllm         # maps to Hermes custom/vllm
+    provider: cursor-subscription-directsdk
+    name: claude-opus-4
+  sandboxRef: restricted
+  dependencyRefs:
+    - cursor-api-key
+  common:
+    approvalsMode: smart
+    gateway:
+      apiServer: true
+      webapp: true         # Desktop Remote machine / mobile Webapp
+  # escape hatch
+  raw: {}
+```
+
+vLLM-only class (no ACP):
+
+```yaml
+spec:
+  runtime: hermes
+  acp:
+    backend: none
+  model:
+    provider: vllm
     baseUrl: http://vllm.inference.svc.cluster.local:8000/v1
     name: hermes3:8b
-  sandboxRef: restricted
   dependencyRefs:
     - cluster-vllm-egress
   common:
-    approvalsMode: smart   # typed common options (expand over time)
     gateway:
       apiServer: true
-  # escape hatch
-  raw: {}
+      webapp: true
 ```
 
 ## SandboxProfile
@@ -67,9 +91,20 @@ Declares *what* to attach; operator materializes *how*.
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: DependencyBundle
 metadata:
+  name: cursor-api-key
+spec:
+  env:
+    - name: CURSOR_API_KEY
+      valueFrom:
+        secretKeyRef: { name: cursor-subscription, key: api-key }
+```
+
+```yaml
+apiVersion: bolster.dataknife.ai/v1alpha1
+kind: DependencyBundle
+metadata:
   name: cluster-vllm-egress
 spec:
-  # env-only dependency (no sidecar)
   env:
     - name: OPENAI_BASE_URL
       valueFrom:
@@ -79,7 +114,7 @@ spec:
 
 ## Agent
 
-Long-lived member of the fleet.
+Long-lived **gateway**. Clients (Desktop, laptop, mobile) attach here.
 
 ```yaml
 apiVersion: bolster.dataknife.ai/v1alpha1
@@ -87,10 +122,8 @@ kind: Agent
 metadata:
   name: devops-1
 spec:
-  classRef: hermes-cluster-vllm
+  classRef: hermes-gateway-cursor
   # sparse overrides only
-  model:
-    name: hermes3:8b
   suspend: false
 ```
 
@@ -104,14 +137,15 @@ kind: AgentFleet
 metadata:
   name: devops
 spec:
-  classRef: hermes-cluster-vllm
+  classRef: hermes-gateway-cursor
   replicas: 3
   # later: autoscaling, max ephemeral workers, queues
 ```
 
 ## AgentTask
 
-On-demand work → spawn or assign a worker.
+On-demand work → spawn or assign a worker. Sources: kubectl, Inferge claim,
+Desktop `delegate_task` (director API later).
 
 ```yaml
 apiVersion: bolster.dataknife.ai/v1alpha1
@@ -119,28 +153,40 @@ kind: AgentTask
 metadata:
   name: review-pr-123
 spec:
-  classRef: hermes-cluster-vllm
-  mode: ephemeral          # ephemeral | assign
+  classRef: hermes-gateway-cursor
+  mode: assign             # assign (warm gateway) | ephemeral
+  agentRef: devops-1       # required for assign
   ttlSecondsAfterFinished: 600
   prompt: |
     Review PR #123 in org/repo and comment.
-  # later: result sink, callbacks, parent agent ref
+  # later: result sink, callbacks, inferge job id
 ```
 
-## Status conventions (for Fleetshade)
+## Status conventions (for Hamon)
 
 All Bolster CRs should expose:
 
 - `status.phase`: Pending | Running | Succeeded | Failed | Suspended
 - `status.conditions[]` with `Available` / `Degraded`
 - Labels: `bolster.dataknife.ai/class`, `bolster.dataknife.ai/fleet`, `bolster.dataknife.ai/runtime`
+- Durable agents should surface a client URL (Webapp) when `gateway.webapp` is set
 
 ## Mapping from hermes-agent-operator
 
 | hermeum | Bolster |
-|---------|-----------|
+|---------|---------|
 | `HermesAgent` + `hermes.config.raw.model` | `AgentClass.spec.model` + hermes adapter |
+| Ingress / API 8642 | `common.gateway.apiServer` / `webapp` |
 | `security.networkPolicy` | `SandboxProfile` |
 | `searxng` / `camofox` | `DependencyBundle` (sidecar kind) |
 | `profiles` | still single-pod multi-persona — use multiple `Agent`s for true sub-agents |
-| *(missing)* | `AgentFleet`, `AgentTask` |
+| *(missing)* | `AgentFleet`, `AgentTask`, `acp.backend` |
+
+## Mapping from Coder / `dkai-agent` (retired)
+
+| Was | Bolster |
+|-----|---------|
+| Coder workspace | Durable `Agent` (gateway) |
+| `dkai-agent` + `agent worker start` | `acp.backend: cursor` (or plugin) on `AgentClass` |
+| `dkai-hermes` | `runtime: hermes` + `HermesAgent` |
+| Inferge `CODER_TOKEN` create/start | Inferge claim → `AgentTask` |
