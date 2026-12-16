@@ -25,11 +25,23 @@ spec:
       value: http://vllm.inference.svc.cluster.local:8000/v1
 ---
 apiVersion: bolster.dataknife.ai/v1alpha1
+kind: DependencyBundle
+metadata:
+  name: cursor-api-key
+spec:
+  env:
+    - name: CURSOR_API_KEY
+      valueFrom:
+        secretKeyRef: { name: cursor-subscription, key: api-key }
+---
+apiVersion: bolster.dataknife.ai/v1alpha1
 kind: AgentClass
 metadata:
   name: hermes-cluster-vllm
 spec:
   runtime: hermes
+  acp:
+    backend: none
   model:
     provider: vllm
     baseUrl: http://vllm.inference.svc.cluster.local:8000/v1
@@ -37,14 +49,57 @@ spec:
   sandboxRef: restricted
   dependencyRefs:
     - cluster-vllm-egress
+  common:
+    gateway:
+      apiServer: true
+      webapp: true
+---
+apiVersion: bolster.dataknife.ai/v1alpha1
+kind: AgentClass
+metadata:
+  name: hermes-gateway-cursor
+spec:
+  runtime: hermes
+  acp:
+    backend: cursor
+  model:
+    provider: cursor-subscription-directsdk
+    name: claude-opus-4
+  sandboxRef: restricted
+  dependencyRefs:
+    - cursor-api-key
+  common:
+    gateway:
+      apiServer: true
+      webapp: true
+---
+apiVersion: bolster.dataknife.ai/v1alpha1
+kind: Agent
+metadata:
+  name: devops-1
+spec:
+  classRef: hermes-gateway-cursor
+  suspend: false
 ---
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: AgentFleet
 metadata:
   name: devops
 spec:
-  classRef: hermes-cluster-vllm
+  classRef: hermes-gateway-cursor
   replicas: 2
+---
+apiVersion: bolster.dataknife.ai/v1alpha1
+kind: AgentTask
+metadata:
+  name: example-assign
+spec:
+  classRef: hermes-gateway-cursor
+  mode: assign
+  agentRef: devops-1
+  ttlSecondsAfterFinished: 600
+  prompt: |
+    Summarize cluster health for namespace default.
 ---
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: AgentTask
