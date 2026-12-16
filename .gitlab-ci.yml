@@ -65,6 +65,9 @@ test:
       AUTH=$(printf '%s' "$HARBOR_AUTH_USER:$HARBOR_PASSWORD" | base64 | tr -d '\n')
       mkdir -p ~/.docker
       printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$HARBOR_REGISTRY" "$AUTH" > ~/.docker/config.json
+    else
+      echo "HARBOR_USERNAME/HARBOR_USER and HARBOR_PASSWORD are required to push"
+      exit 1
     fi
 
 publish-operator:

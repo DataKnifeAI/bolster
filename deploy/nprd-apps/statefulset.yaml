@@ -16,6 +16,9 @@ spec:
         app.kubernetes.io/part-of: bolster
     spec:
       securityContext:
+        runAsUser: 10000
+        runAsGroup: 10000
+        runAsNonRoot: true
         fsGroup: 10000
         fsGroupChangePolicy: OnRootMismatch
       containers:
