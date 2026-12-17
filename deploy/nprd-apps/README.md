@@ -18,8 +18,13 @@ Generate a token locally, write it to a file that is **not** in the repo, then:
 
 ```bash
 kubectl --context nprd-apps create namespace hermes --dry-run=client -o yaml | kubectl apply -f -
+# Strip a trailing newline in the token file first. The process compares the
+# env value as-is; Desktop drops a newline, so /api/ws 401s otherwise.
+# Use --from-file (not --from-literal) so the value is not on the argv.
+tr -d '\n\r' < ./session-token > ./session-token.stripped
 kubectl --context nprd-apps -n hermes create secret generic hermes-gateway-env \
-  --from-file=HERMES_DASHBOARD_SESSION_TOKEN=./session-token
+  --from-file=HERMES_DASHBOARD_SESSION_TOKEN=./session-token.stripped
+rm -f ./session-token.stripped
 ```
 
 Optional keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_KEY`.
@@ -27,6 +32,8 @@ Optional keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_K
 Webapp with `public_url` **fails closed** without a sign-in provider. Slice 0 uses the session token. Apply kustomize only after this secret exists or the StatefulSet stays `CreateContainerConfigError`.
 
 `dashboard.trusted_proxies` is for Traefik `X-Forwarded-Proto` (HTTPS). It is not an IP ACL; the session token is the gate.
+
+TrueNAS NFS: StorageClass `truenas-csi-nfs` provisions `nfs.datasetPermissionsMode=0777` (uid 0), so UID 10000 can write a **fresh** PVC without `fsGroup`. Do **not** set `fsGroup` (restart FailedMount on `/opt/data/webapp`) and do **not** add a root initContainer to `chown` (Operation not permitted). Init `data-writable` is `test -w /opt/data` as 10000. Keep `runAsUser`/`runAsGroup` 10000. After a UID change, delete STS **and** PVC `data-gateway-0` then re-apply.
 
 ConfigMap is mounted with `subPath` — bounce the gateway pod after editing `config.yaml`.
 
