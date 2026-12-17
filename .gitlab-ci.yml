@@ -54,7 +54,18 @@ test:
   script:
     - rustup component add rustfmt clippy
     - make ci
-    - apt-get update && apt-get install -y --no-install-recommends kubectl
+    - |
+      set -euo pipefail
+      # Debian bookworm has no kubectl package. Pin the same minor as
+      # deploy's alpine/k8s:1.31.5 image; checksum from dl.k8s.io.
+      KUBECTL_VERSION=v1.31.5
+      KUBECTL_SHA256=fbecbfd375b3686002c2e81d51c390172f5ffba3d6b47920d55342cb03f557af
+      apt-get update
+      apt-get install -y --no-install-recommends curl ca-certificates
+      curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+      echo "${KUBECTL_SHA256}  /tmp/kubectl" | sha256sum -c
+      install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+      kubectl version --client
     - |
       kubectl kustomize deploy/nprd-apps >/tmp/bolster-nprd.yaml
       grep -q 'kind: StatefulSet' /tmp/bolster-nprd.yaml
