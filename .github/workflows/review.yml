@@ -34,3 +34,5 @@ jobs:
       sayagaki_ref: ${{ vars.SAYAGAKI_REF || 'main' }}
       review_drafts: true
       wait_for: fmt + clippy, cargo test
+      # Two hosted rounds on this branch were OpenRouter 403s. Drop after merge.
+      again: ${{ github.event.pull_request.number == 19 }}
