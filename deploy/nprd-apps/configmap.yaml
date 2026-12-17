@@ -5,6 +5,8 @@ metadata:
   namespace: hermes
 data:
   config.yaml: |
+    # Instance: Bosun (always-on nprd gateway). SuperGrok is xai-oauth on
+    # the PVC auth.json — not XAI_API_KEY, not in git.
     webapp:
       enabled: true
       host: 0.0.0.0
@@ -17,3 +19,7 @@ data:
         - 10.43.0.0/16
     api_server:
       enabled: false
+    model:
+      provider: xai-oauth
+      default: grok-4.6
+      base_url: https://cli-chat-proxy.grok.com/v1
