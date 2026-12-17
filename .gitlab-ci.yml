@@ -40,6 +40,15 @@ test:
       - .cargo/registry
       - .cargo/git
       - target
+  before_script:
+    # Group SSL_CERT_FILE is a Harbor host path; rustup then fails with
+    # "No CA certificates were loaded from the system".
+    - |
+      unset SSL_CERT_FILE CURL_CA_BUNDLE REQUESTS_CA_BUNDLE || true
+      if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
+        export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+        export CURL_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
+      fi
   script:
     - rustup component add rustfmt clippy
     - make ci

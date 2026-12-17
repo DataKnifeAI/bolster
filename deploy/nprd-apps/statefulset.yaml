@@ -19,8 +19,10 @@ spec:
         runAsUser: 10000
         runAsGroup: 10000
         runAsNonRoot: true
-        fsGroup: 10000
-        fsGroupChangePolicy: OnRootMismatch
+        # No fsGroup: TrueNAS NFS denies kubelet applyFSGroup on populated
+        # PVC (permission denied on /opt/data/webapp). Volume is already
+        # UID 10000 from first create. Restart with fsGroup stuck the pod
+        # in ContainerCreating.
       containers:
         - name: hermes
           image: docker.io/nousresearch/hermes-agent:v1.0.4
