@@ -30,9 +30,14 @@ rm -f ./session-token.stripped
 
 This instance bills **SuperGrok OAuth** (`model.provider: xai-oauth`, `grok-4.6`), same as the laptop. Copy `$HERMES_HOME/auth.json` onto the PVC (`/opt/data/auth.json`). There is no `XAI_API_KEY` in the laptop env. Do not commit `auth.json`. Optional later keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_KEY`.
 
-Webapp with `public_url` **fails closed** without a sign-in provider. Slice 0 uses the session token. Apply kustomize only after this secret exists or the StatefulSet stays `CreateContainerConfigError`.
+Webapp with `public_url` **fails closed** without a sign-in provider. This
+overlay uses Authentik **self-hosted OIDC** (public PKCE, client `hermes-webapp`)
+**and** the session token. Apply kustomize only after `hermes-gateway-env`
+exists or the StatefulSet stays `CreateContainerConfigError`.
 
-`dashboard.trusted_proxies` is for Traefik `X-Forwarded-Proto` (HTTPS). It is not an IP ACL; the session token is the gate.
+`dashboard.trusted_proxies` is for Traefik `X-Forwarded-Proto` (HTTPS). It is
+not an IP ACL. Do **not** put Traefik ForwardAuth on this Ingress — Desktop
+`/api/ws` and `/auth/callback` stay on `/`.
 
 TrueNAS NFS: StorageClass `truenas-csi-nfs` provisions `nfs.datasetPermissionsMode=0777` (uid 0), so UID 10000 can write a **fresh** PVC without `fsGroup`. Do **not** set `fsGroup` (restart FailedMount on `/opt/data/webapp`) and do **not** add a root initContainer to `chown` (Operation not permitted). Init `data-writable` is `test -w /opt/data` as 10000. Keep `runAsUser`/`runAsGroup` 10000. After a UID change, delete STS **and** PVC `data-gateway-0` then re-apply.
 
@@ -50,7 +55,8 @@ Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
 ## Desktop (Linux / Mac / browser)
 
-URL is **`https://hermes.dataknife.net`**. Auth is **session token**, not Sign in.
+URL is **`https://hermes.dataknife.net`**. Browser / Desktop **Sign in** is
+Authentik (user `lee` on this instance). Session token still works as fallback.
 Bolster does not write `gateway-connections.json`. Keep **This device** as
 Primary until you switch.
 
@@ -58,16 +64,23 @@ Primary until you switch.
    (macOS bundle, or `hermes desktop` after the CLI installer).
 2. **Settings → Machines → Add connection → Remote machine**.
 3. Name **Bosun**. Machine URL `https://hermes.dataknife.net`.
-   Authentication **Session token** (not Sign in — Slice 0 has no OAuth gate).
-4. Paste the 43-byte token from a **local file** you already have (on the
-   Linux box: `~/.hermes/secrets/hermes-nprd-session-token`). Copy via scp /
+4. Authentication **Sign in** (Authentik) **or** **Session token**.
+   Token: paste the 43-byte value from a **local file** you already have
+   (Linux: `~/.hermes/secrets/hermes-nprd-session-token`). Copy via scp /
    1Password / AirDrop. Do not paste it in chat, tickets, or git. Strip
    trailing newlines. **Test** must pass HTTP **and** `/api/ws`.
-5. Optional: Safari/Chrome at the same URL (Webapp). Same token.
+5. Optional: Safari/Chrome at the same URL (Webapp). Sign in as `lee`, or
+   the same token.
 
-Env override (skips the form): `HERMES_DESKTOP_REMOTE_URL` +
+Env override (token, skips the form): `HERMES_DESKTOP_REMOTE_URL` +
 `HERMES_DESKTOP_REMOTE_TOKEN`. Docs:
-[multi-connection Desktop](https://hermesagent.com/docs/user-guide/multi-connection-desktop).
+[multi-connection Desktop](https://hermesagent.com/docs/user-guide/multi-connection-desktop)
+and [webapp-auth](https://hermesagent.com/docs/user-guide/features/webapp-auth).
+
+Authentik objects live on **prd-apps** (slug `hermes`, public client
+`hermes-webapp`, redirect `https://hermes.dataknife.net/auth/callback`).
+Bound to user `lee` only — everyone who signs in acts as this Bosun owner.
+Discovery must be 200 before this ConfigMap OIDC block is applied.
 
 ## PVC home (not git)
 

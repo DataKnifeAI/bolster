@@ -13,10 +13,17 @@ data:
       port: 9120
       public_url: https://hermes.dataknife.net
     dashboard:
-      # Traefik X-Forwarded-Proto only (not an IP ACL). Auth is the session token.
+      # Traefik X-Forwarded-Proto only (not an IP ACL).
+      # Sign-in: Authentik public PKCE (self-hosted) plus session token.
       trusted_proxies:
         - 10.42.0.0/16
         - 10.43.0.0/16
+      oauth:
+        provider: self-hosted
+        self_hosted:
+          issuer: https://auth.dataknife.net/application/o/hermes/
+          client_id: hermes-webapp
+          scopes: "openid profile email"
     api_server:
       enabled: false
     model:
