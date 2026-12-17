@@ -33,7 +33,7 @@ Webapp with `public_url` **fails closed** without a sign-in provider. Slice 0 us
 
 `dashboard.trusted_proxies` is for Traefik `X-Forwarded-Proto` (HTTPS). It is not an IP ACL; the session token is the gate.
 
-TrueNAS NFS: do **not** set `fsGroup` (restart FailedMount on `/opt/data/webapp`) and do **not** add a root initContainer to `chown` the volume (Operation not permitted). Keep `runAsUser`/`runAsGroup` 10000. After a UID change, delete STS **and** PVC `data-gateway-0` then re-apply.
+TrueNAS NFS: StorageClass `truenas-csi-nfs` provisions `nfs.datasetPermissionsMode=0777` (uid 0), so UID 10000 can write a **fresh** PVC without `fsGroup`. Do **not** set `fsGroup` (restart FailedMount on `/opt/data/webapp`) and do **not** add a root initContainer to `chown` (Operation not permitted). Init `data-writable` is `test -w /opt/data` as 10000. Keep `runAsUser`/`runAsGroup` 10000. After a UID change, delete STS **and** PVC `data-gateway-0` then re-apply.
 
 ConfigMap is mounted with `subPath` — bounce the gateway pod after editing `config.yaml`.
 

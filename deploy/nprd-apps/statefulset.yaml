@@ -22,8 +22,22 @@ spec:
         # No fsGroup: kubelet applyFSGroup walks a populated NFS PVC and
         # dies on /opt/data/webapp (permission denied → ContainerCreating).
         # No root init chown: TrueNAS NFS returns Operation not permitted
-        # (data_uid stayed 0). UID 10000 still starts; s6 creates HERMES_HOME
-        # children itself. Do not set runAsUser: 0.
+        # (data_uid stayed 0). Fresh truenas-csi-nfs volumes are 0777 as
+        # uid 0, so UID 10000 can write without fsGroup. Do not set
+        # runAsUser: 0.
+      initContainers:
+        - name: data-writable
+          image: docker.io/library/busybox:1.36
+          # Fail closed if a volume is not world/group writable for 10000.
+          command: ["sh", "-c", "test -w /opt/data"]
+          securityContext:
+            runAsUser: 10000
+            runAsGroup: 10000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: data
+              mountPath: /opt/data
       containers:
         - name: hermes
           image: docker.io/nousresearch/hermes-agent:v1.0.4
