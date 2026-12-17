@@ -9,6 +9,7 @@ Hand-rolled objects that **M3 will reconcile**. No `HermesAgent`, no Hermeum cha
 | Image | `nousresearch/hermes-agent:v1.0.4` |
 | Command | image entrypoint + `args: [gateway, run]` |
 | Data | PVC `/opt/data` on `truenas-csi-nfs` |
+| Instance | **Bosun** (Desktop Remote label; URL unchanged) |
 | Webapp | Service `gateway:9120` → Traefik `https://hermes.dataknife.net` |
 | CI | GitHub `main` → [GitLab bolster](https://gitlab.com/dk-raas/dkai/agents/bolster) → apply this overlay |
 
@@ -27,7 +28,7 @@ kubectl --context nprd-apps -n hermes create secret generic hermes-gateway-env \
 rm -f ./session-token.stripped
 ```
 
-Optional keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_KEY`.
+This instance bills **SuperGrok OAuth** (`model.provider: xai-oauth`, `grok-4.6`), same as the laptop. Copy `$HERMES_HOME/auth.json` onto the PVC (`/opt/data/auth.json`). There is no `XAI_API_KEY` in the laptop env. Do not commit `auth.json`. Optional later keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_KEY`.
 
 Webapp with `public_url` **fails closed** without a sign-in provider. Slice 0 uses the session token. Apply kustomize only after this secret exists or the StatefulSet stays `CreateContainerConfigError`.
 
@@ -49,5 +50,5 @@ Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
 ## Desktop
 
-Settings → Machines → Remote machine → `https://hermes.dataknife.net`  
+Settings → Machines → **Bosun** → `https://hermes.dataknife.net`  
 Test must pass HTTP **and** `/api/ws`. Token: `HERMES_DASHBOARD_SESSION_TOKEN`.
