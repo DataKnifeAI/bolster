@@ -1,0 +1,78 @@
+# GitLab deploy-gateway identity. First apply is manual (the overlay SA
+# cannot grant itself these rules). Do not add this file to kustomization.yaml
+# — apply -k must not rewrite deploy RBAC, and kustomize namespace: hermes
+# would namespace the ClusterRole.
+# SA is hermes-deploy, not sayagaki-deploy (that Role is sayagaki namespaces only).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hermes-deploy
+  namespace: hermes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: hermes-deploy
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["hermes"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: hermes-deploy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: hermes-deploy
+subjects:
+  - kind: ServiceAccount
+    name: hermes-deploy
+    namespace: hermes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hermes-deploy
+  namespace: hermes
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps", "services", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hermes-deploy
+  namespace: hermes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: hermes-deploy
+subjects:
+  - kind: ServiceAccount
+    name: hermes-deploy
+    namespace: hermes
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hermes-deploy-token
+  namespace: hermes
+  annotations:
+    kubernetes.io/service-account.name: hermes-deploy
+type: kubernetes.io/service-account-token

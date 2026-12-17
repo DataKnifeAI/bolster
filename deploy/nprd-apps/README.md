@@ -45,11 +45,18 @@ ConfigMap is mounted with `subPath` — bounce the gateway pod after editing `co
 
 ## Apply
 
-GitLab CI on `main` runs `kubectl --context nprd-apps apply -k deploy/nprd-apps`. Manual:
+GitLab CI on `main` runs `kubectl --context nprd-apps apply -k deploy/nprd-apps`
+as SA `hermes/hermes-deploy`. First install of that SA is **manual** (it cannot
+grant itself the Role). `ci-rbac.yaml` is **not** in `kustomization.yaml`.
 
 ```bash
+kubectl --context nprd-apps apply -f deploy/nprd-apps/ci-rbac.yaml
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
+
+Put a kubeconfig for that SA (context name `nprd-apps`, server
+`https://nprd-apps.dataknife.net:6443`) in GitLab project var
+`NPRD_APPS_KUBECONFIG`. Do not reuse `sayagaki-ci/sayagaki-deploy`.
 
 Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
