@@ -56,6 +56,9 @@ spec:
               value: "10000"
             - name: HERMES_GID
               value: "10000"
+            # PVC /opt/data/bin (gh, etc.). Keep image hermes + venv first.
+            - name: PATH
+              value: /opt/hermes/bin:/opt/hermes/.venv/bin:/opt/data/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
           envFrom:
             - secretRef:
                 name: hermes-gateway-env
