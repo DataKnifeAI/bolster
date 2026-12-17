@@ -18,10 +18,12 @@ Generate a token locally, write it to a file that is **not** in the repo, then:
 
 ```bash
 kubectl --context nprd-apps create namespace hermes --dry-run=client -o yaml | kubectl apply -f -
-# Strip a trailing newline: the process compares the env value as-is;
-# Desktop / $(cat file) drop it, so /api/ws 401s as invalid_or_expired_session.
+# Strip a trailing newline in the token file first. The process compares the
+# env value as-is; Desktop drops a newline, so /api/ws 401s otherwise.
+# Use --from-file (not --from-literal) so the value is not on the argv.
+tr -d '\n\r' < ./session-token > ./session-token.stripped
 kubectl --context nprd-apps -n hermes create secret generic hermes-gateway-env \
-  --from-literal=HERMES_DASHBOARD_SESSION_TOKEN="$(tr -d '\n\r' < ./session-token)"
+  --from-file=HERMES_DASHBOARD_SESSION_TOKEN=./session-token.stripped
 ```
 
 Optional keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_KEY`.
