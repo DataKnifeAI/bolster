@@ -119,5 +119,6 @@ ConfigMap `browser.executable_path` is the image Chromium; `--no-sandbox` is
 required in this pod. `terminal.backend: local` — no docker.sock.
 
 The Bolster **operator** crate is still a stub (M3). This overlay **is** the
-runtime. Do not install Hermeum. GitLab `apt-get install kubectl` is still
-red; apply this overlay by hand until that CI job is a **new** PR.
+runtime. Do not install Hermeum. GitLab `test` installs a pinned kubectl
+binary (Debian has no package) then `kustomize`s this overlay; `deploy-gateway`
+applies it on `main`. Until that job is green, apply by hand.
