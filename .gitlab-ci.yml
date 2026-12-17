@@ -1,6 +1,7 @@
 # GitHub DataKnifeAI/bolster → gitlab.com/dk-raas/dkai/agents/bolster
 # Group CI vars (dk-raas/dkai): HARBOR_*
-# Project var: NPRD_APPS_KUBECONFIG (copy of sayagaki's nprd-apps kubeconfig).
+# Project var: NPRD_APPS_KUBECONFIG — kubeconfig for SA hermes/hermes-deploy
+# (context nprd-apps). Not sayagaki-deploy (that SA cannot get hermes objects).
 # Do not read FACELESS_CONFIG / PRD_APPS_KUBECONFIG — those route to prd-apps.
 
 stages:
