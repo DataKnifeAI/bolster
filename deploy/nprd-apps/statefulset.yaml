@@ -19,10 +19,11 @@ spec:
         runAsUser: 10000
         runAsGroup: 10000
         runAsNonRoot: true
-        # No fsGroup: TrueNAS NFS denies kubelet applyFSGroup on populated
-        # PVC (permission denied on /opt/data/webapp). Volume is already
-        # UID 10000 from first create. Restart with fsGroup stuck the pod
-        # in ContainerCreating.
+        # No fsGroup: kubelet applyFSGroup walks a populated NFS PVC and
+        # dies on /opt/data/webapp (permission denied → ContainerCreating).
+        # No root init chown: TrueNAS NFS returns Operation not permitted
+        # (data_uid stayed 0). UID 10000 still starts; s6 creates HERMES_HOME
+        # children itself. Do not set runAsUser: 0.
       containers:
         - name: hermes
           image: docker.io/nousresearch/hermes-agent:v1.0.4

@@ -24,6 +24,7 @@ kubectl --context nprd-apps create namespace hermes --dry-run=client -o yaml | k
 tr -d '\n\r' < ./session-token > ./session-token.stripped
 kubectl --context nprd-apps -n hermes create secret generic hermes-gateway-env \
   --from-file=HERMES_DASHBOARD_SESSION_TOKEN=./session-token.stripped
+rm -f ./session-token.stripped
 ```
 
 Optional keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_KEY`.
@@ -31,6 +32,8 @@ Optional keys on the same secret: `XAI_API_KEY`, `CURSOR_API_KEY`, `OPENAI_API_K
 Webapp with `public_url` **fails closed** without a sign-in provider. Slice 0 uses the session token. Apply kustomize only after this secret exists or the StatefulSet stays `CreateContainerConfigError`.
 
 `dashboard.trusted_proxies` is for Traefik `X-Forwarded-Proto` (HTTPS). It is not an IP ACL; the session token is the gate.
+
+TrueNAS NFS: do **not** set `fsGroup` (restart FailedMount on `/opt/data/webapp`) and do **not** add a root initContainer to `chown` the volume (Operation not permitted). Keep `runAsUser`/`runAsGroup` 10000. After a UID change, delete STS **and** PVC `data-gateway-0` then re-apply.
 
 ConfigMap is mounted with `subPath` — bounce the gateway pod after editing `config.yaml`.
 
