@@ -41,9 +41,7 @@ rules:
   - apiGroups: [""]
     resources: ["configmaps", "services", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "list"]
+  # Overlay apply does not create hermes-gateway-env. Do not grant secrets.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch"]
@@ -68,6 +66,9 @@ subjects:
     name: hermes-deploy
     namespace: hermes
 ---
+# Long-lived SA token for NPRD_APPS_KUBECONFIG. Auto SA secrets stopped in
+# 1.24; the Token controller still fills type kubernetes.io/service-account-token
+# (nprd-apps is 1.36). Do not mint from the projected bound-token volume.
 apiVersion: v1
 kind: Secret
 metadata:

@@ -56,7 +56,10 @@ kubectl --context nprd-apps apply -k deploy/nprd-apps
 
 Put a kubeconfig for that SA (context name `nprd-apps`, server
 `https://nprd-apps.dataknife.net:6443`) in GitLab project var
-`NPRD_APPS_KUBECONFIG`. Do not reuse `sayagaki-ci/sayagaki-deploy`.
+`NPRD_APPS_KUBECONFIG`. Token comes from Secret `hermes-deploy-token`
+(type `kubernetes.io/service-account-token`; the 1.24+ Token controller
+fills it). Do not reuse `sayagaki-ci/sayagaki-deploy`. The Role cannot
+get or create `hermes-gateway-env`.
 
 Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
