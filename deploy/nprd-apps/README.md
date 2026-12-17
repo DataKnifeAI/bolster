@@ -48,7 +48,63 @@ kubectl --context nprd-apps apply -k deploy/nprd-apps
 
 Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
-## Desktop
+## Desktop (Linux / Mac / browser)
 
-Settings → Machines → **Bosun** → `https://hermes.dataknife.net`  
-Test must pass HTTP **and** `/api/ws`. Token: `HERMES_DASHBOARD_SESSION_TOKEN`.
+URL is **`https://hermes.dataknife.net`**. Auth is **session token**, not Sign in.
+Bolster does not write `gateway-connections.json`. Keep **This device** as
+Primary until you switch.
+
+1. Install [Hermes Desktop](https://hermesagent.com/docs/getting-started/installation)
+   (macOS bundle, or `hermes desktop` after the CLI installer).
+2. **Settings → Machines → Add connection → Remote machine**.
+3. Name **Bosun**. Machine URL `https://hermes.dataknife.net`.
+   Authentication **Session token** (not Sign in — Slice 0 has no OAuth gate).
+4. Paste the 43-byte token from a **local file** you already have (on the
+   Linux box: `~/.hermes/secrets/hermes-nprd-session-token`). Copy via scp /
+   1Password / AirDrop. Do not paste it in chat, tickets, or git. Strip
+   trailing newlines. **Test** must pass HTTP **and** `/api/ws`.
+5. Optional: Safari/Chrome at the same URL (Webapp). Same token.
+
+Env override (skips the form): `HERMES_DESKTOP_REMOTE_URL` +
+`HERMES_DESKTOP_REMOTE_TOKEN`. Docs:
+[multi-connection Desktop](https://hermesagent.com/docs/user-guide/multi-connection-desktop).
+
+## PVC home (not git)
+
+`$HERMES_HOME` is `/opt/data`. Copy **skills and binaries**, not laptop `.env`.
+
+| Copy | Skip |
+|------|------|
+| DataKnife skills (`dataknife-agent-fleet`, `dataknife-gitlab`, `sayagaki`, `freya`, `high-command`, `hermes-agent-skill-authoring`, `ui-mock`) | Apple / caveman / office suites |
+| `gh` into `/opt/data/bin` | `kubectl` + laptop kubeconfig |
+| Short `memories/USER.md` | Laptop `MEMORY.md`, full `config.yaml`, vLLM `127.0.0.1` |
+| Stripped `auth.json` (xai-oauth only) | `SAYAGAKI_API_TOKEN`, `XAI_API_KEY`, Pulseblade cargo path |
+
+```bash
+# From a machine that has ~/.hermes/skills. Exclude secret filenames even
+# if a skill tree should not have them.
+tar -C "$HOME/.hermes/skills" --exclude='.env' --exclude='auth.json' \
+  --exclude='*token*' --exclude='*.pem' --exclude='*.key' -czf - \
+  software-development/dataknife-agent-fleet \
+  software-development/dataknife-gitlab \
+  software-development/sayagaki \
+  software-development/freya \
+  software-development/high-command \
+  software-development/hermes-agent-skill-authoring \
+  software-development/ui-mock \
+| kubectl --context nprd-apps -n hermes exec -i gateway-0 -c hermes -- \
+    tar -C /opt/data/skills -xzf -
+```
+
+Sayagaki MCP on Bosun is **stdio + a token minted at `/admin`**, not HTTP
+`/mcp`. Do not copy the laptop MCP token onto `hermes-gateway-env`. Freya
+`https://freya.dataknife.net/mcp` is 401 without studio auth — leave it off
+the ConfigMap until that auth exists. GitHub: `gh` is on the PVC PATH; run
+`gh auth login` **in the pod** (or a PAT you typed for this secret).
+
+ConfigMap `browser.executable_path` is the image Chromium; `--no-sandbox` is
+required in this pod. `terminal.backend: local` — no docker.sock.
+
+The Bolster **operator** crate is still a stub (M3). This overlay **is** the
+runtime. Do not install Hermeum. GitLab `apt-get install kubectl` is still
+red; apply this overlay by hand until that CI job is a **new** PR.

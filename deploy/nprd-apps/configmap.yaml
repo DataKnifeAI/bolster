@@ -23,3 +23,18 @@ data:
       provider: xai-oauth
       default: grok-4.6
       base_url: https://cli-chat-proxy.grok.com/v1
+    # Sibling of webapp/model (same indent). Image Chromium; no user ns.
+    # --no-sandbox is required as UID 10000. Slice 0: same process as the
+    # session token (no sidecar).
+    browser:
+      executable_path: /opt/hermes/tools/chromium-1254/chrome-linux64/chrome
+      chromium_args:
+        - --no-sandbox
+        - --disable-dev-shm-usage
+      use_real_profile: false
+    terminal:
+      backend: local
+    # No mcp_servers here. Laptop stdio paths do not exist in the pod.
+    # Sayagaki is stdio + a token minted at /admin — do not copy laptop
+    # SAYAGAKI_API_TOKEN. Freya https://freya.dataknife.net/mcp is 401
+    # without studio auth.
