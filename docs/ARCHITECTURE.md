@@ -74,7 +74,11 @@ DependencyBundle  SandboxProfile  RuntimeAdapter
   `session-token` skips Authentik. One remaining human piece: Authentik API
   token for the operator, plus users that already exist on the IdP.
 - Per task: assign to a warm gateway **or** ephemeral Job/Pod from the same class
-- Optional: director Service for Inferge / non-GitOps task submit
+- Optional: director Service for Inferge / non-GitOps task submit.
+  Chrome: [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
+  Per-space Ingress host is `<hash>.hermes.dataknife.net`; TLS
+  `*.hermes.dataknife.net` (DNS-01). Apex `hermes.dataknife.net` is Slice 0
+  until cutover.
 - GitOps: `deploy/` in this repo. GitHub `main` mirrors to
   `gitlab.com/dk-raas/dkai/agents/bolster`; GitLab CI applies Slice 0 onto
   **nprd-apps** until the reconciler exists. Do not install a Hermeum chart.

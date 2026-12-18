@@ -100,6 +100,17 @@ is the same: Inferge never talks to Coder.
 Coder may remain in gitops-dev as a **human** CDE. It is not required for
 agents and Bolster will not grow a Coder adapter.
 
+## Director
+
+Self-service is [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
+GitOps once is `AgentClass` + `AgentFleet`. Users SSO, **Request space**,
+start/stop, open Hermes Web / Hermes Desktop. Owner is the IdP username at
+request time. Isolation is one owner per space URL.
+
+After cutover the machine URL is `https://<hash>.hermes.dataknife.net`
+(`nprd-apps/hermes/gateway` → `db121`). Slice 0 still publishes
+`https://hermes.dataknife.net`.
+
 ## GitOps
 
 Slice 0 manifests live in [`deploy/nprd-apps/`](../deploy/nprd-apps/). GitHub

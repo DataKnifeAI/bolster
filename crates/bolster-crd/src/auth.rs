@@ -73,18 +73,34 @@ pub enum AuthSpecError {
     MissingUsers,
     #[error("auth.applicationSlug {0} is not a valid Authentik slug")]
     InvalidSlug(String),
+    #[error(transparent)]
+    HashCollision(#[from] SpaceHashError),
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum SpaceHashError {
+    #[error("space hash {hash} already used by {existing}; pick a different Agent name")]
+    Collision { hash: String, existing: String },
 }
 
 impl AgentAuthSpec {
     /// `None` when Authentik should not be touched.
-    pub fn desired_oidc(&self, agent: AgentRef<'_>) -> Result<Option<OidcDesired>, AuthSpecError> {
+    pub fn desired_oidc(
+        &self,
+        agent: AgentRef<'_>,
+        taken: &std::collections::HashMap<String, String>,
+    ) -> Result<Option<OidcDesired>, AuthSpecError> {
         match self.mode {
             AgentAuthMode::SessionToken => Ok(None),
-            AgentAuthMode::Oidc => Ok(Some(self.oidc_desired(agent)?)),
+            AgentAuthMode::Oidc => Ok(Some(self.oidc_desired(agent, taken)?)),
         }
     }
 
-    fn oidc_desired(&self, agent: AgentRef<'_>) -> Result<OidcDesired, AuthSpecError> {
+    fn oidc_desired(
+        &self,
+        agent: AgentRef<'_>,
+        taken: &std::collections::HashMap<String, String>,
+    ) -> Result<OidcDesired, AuthSpecError> {
         let public_url = self
             .public_url
             .as_deref()
@@ -104,6 +120,7 @@ impl AgentAuthSpec {
             return Err(AuthSpecError::MissingUsers);
         }
 
+        claim_space_hash(agent, taken)?;
         let hashed = oidc_backend_slug(agent);
         let application_slug = self
             .application_slug
@@ -142,13 +159,71 @@ impl AgentAuthSpec {
     }
 }
 
-/// Backend Authentik slug: `hermes-<sha256(cluster/namespace/name)[:16 hex]>`.
+/// Truncation for the DNS label and Authentik slug suffix. Under 6 hex.
+pub const SPACE_HASH_HEX_LEN: usize = 5;
+
+/// Operator TLS name. Let's Encrypt DNS-01; not `*.dataknife.net`.
+pub const SPACE_INGRESS_WILDCARD: &str = "*.hermes.dataknife.net";
+
+/// `sha256(cluster/namespace/name)` as [`SPACE_HASH_HEX_LEN`] lowercase hex.
 /// Display names are not part of this key.
-pub fn oidc_backend_slug(agent: AgentRef<'_>) -> String {
+pub fn space_hash(agent: AgentRef<'_>) -> String {
     use sha2::{Digest, Sha256};
     let key = format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name);
     let digest = Sha256::digest(key.as_bytes());
-    format!("hermes-{}", hex_lower(&digest[..8]))
+    let mut hex = hex_lower(&digest[..3]);
+    hex.truncate(SPACE_HASH_HEX_LEN);
+    hex
+}
+
+/// Backend Authentik / k8s slug: `hermes-<hash>`.
+pub fn oidc_backend_slug(agent: AgentRef<'_>) -> String {
+    format!("hermes-{}", space_hash(agent))
+}
+
+/// Ingress DNS label is the hash only: `<hash>.hermes.dataknife.net`.
+pub fn space_ingress_host(agent: AgentRef<'_>) -> String {
+    format!("{}.hermes.dataknife.net", space_hash(agent))
+}
+
+/// Machine URL after nested-host cutover. Slice 0 still uses the apex until then.
+pub fn space_public_url(agent: AgentRef<'_>) -> String {
+    format!("https://{}", space_ingress_host(agent))
+}
+
+/// Occupancy map: hash → `cluster/namespace/name`.
+///
+/// 5 hex is short on purpose. Callers that allocate a new Agent must retry a
+/// different `metadata.name` when this returns [`SpaceHashError::Collision`].
+pub fn claim_space_hash(
+    agent: AgentRef<'_>,
+    taken: &std::collections::HashMap<String, String>,
+) -> Result<String, SpaceHashError> {
+    let hash = space_hash(agent);
+    let key = format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name);
+    match taken.get(&hash) {
+        None => Ok(hash),
+        Some(existing) if existing == &key => Ok(hash),
+        Some(existing) => Err(SpaceHashError::Collision {
+            hash,
+            existing: existing.clone(),
+        }),
+    }
+}
+
+/// Build occupancy for a fleet. Errors if two Agents share a 5-hex hash.
+pub fn occupancy_from_agents<'a>(
+    agents: impl IntoIterator<Item = AgentRef<'a>>,
+) -> Result<std::collections::HashMap<String, String>, SpaceHashError> {
+    let mut taken = std::collections::HashMap::new();
+    for agent in agents {
+        let hash = claim_space_hash(agent, &taken)?;
+        taken.insert(
+            hash,
+            format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name),
+        );
+    }
+    Ok(taken)
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -209,7 +284,10 @@ mod tests {
     fn session_token_skips_authentik() {
         let spec = AgentAuthSpec::default();
         assert_eq!(spec.mode, AgentAuthMode::SessionToken);
-        assert_eq!(spec.desired_oidc(GATEWAY).unwrap(), None);
+        assert_eq!(
+            spec.desired_oidc(GATEWAY, &Default::default()).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -220,17 +298,59 @@ mod tests {
             allowed_users: vec!["lee".into()],
             ..AgentAuthSpec::default()
         };
-        let d = spec.desired_oidc(GATEWAY).unwrap().unwrap();
-        assert_eq!(d.application_slug, "hermes-db121353fc0292ba");
+        let d = spec
+            .desired_oidc(GATEWAY, &Default::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(d.application_slug, "hermes-db121");
         assert_eq!(d.application_name, "gateway");
-        assert_eq!(d.client_id, "hermes-db121353fc0292ba-webapp");
+        assert_eq!(d.client_id, "hermes-db121-webapp");
         assert_eq!(d.redirect_uri, "https://hermes.dataknife.net/auth/callback");
         assert_ne!(d.application_slug, "gateway");
     }
 
     #[test]
+    fn space_identity_is_five_hex_hash_host() {
+        assert_eq!(space_hash(GATEWAY), "db121");
+        assert_eq!(oidc_backend_slug(GATEWAY), "hermes-db121");
+        assert_eq!(space_ingress_host(GATEWAY), "db121.hermes.dataknife.net");
+        assert_eq!(
+            space_public_url(GATEWAY),
+            "https://db121.hermes.dataknife.net"
+        );
+        assert_eq!(SPACE_INGRESS_WILDCARD, "*.hermes.dataknife.net");
+        let warm = AgentRef {
+            cluster: "nprd-apps",
+            namespace: "hermes",
+            name: "warm-2",
+        };
+        assert_eq!(space_hash(warm), "66e4f");
+        assert_eq!(space_ingress_host(warm), "66e4f.hermes.dataknife.net");
+        let mut taken = std::collections::HashMap::new();
+        taken.insert("db121".into(), "nprd-apps/hermes/gateway".into());
+        assert_eq!(claim_space_hash(GATEWAY, &taken).unwrap(), "db121");
+        taken.insert("db121".into(), "nprd-apps/hermes/other".into());
+        assert!(matches!(
+            claim_space_hash(GATEWAY, &taken),
+            Err(SpaceHashError::Collision { ref hash, .. }) if hash == "db121"
+        ));
+        let own = occupancy_from_agents([GATEWAY]).unwrap();
+        assert_eq!(own.get("db121").unwrap(), "nprd-apps/hermes/gateway");
+        let spec = AgentAuthSpec {
+            mode: AgentAuthMode::Oidc,
+            public_url: Some("https://hermes.dataknife.net".into()),
+            allowed_users: vec!["lee".into()],
+            ..AgentAuthSpec::default()
+        };
+        assert!(matches!(
+            spec.desired_oidc(GATEWAY, &taken).unwrap_err(),
+            AuthSpecError::HashCollision(_)
+        ));
+    }
+
+    #[test]
     fn oidc_backend_slug_is_stable_and_unique() {
-        assert_eq!(oidc_backend_slug(GATEWAY), "hermes-db121353fc0292ba");
+        assert_eq!(oidc_backend_slug(GATEWAY), "hermes-db121");
         let other = AgentRef {
             cluster: "nprd-apps",
             namespace: "hermes",
@@ -249,7 +369,10 @@ mod tests {
             application_slug: Some("hermes".into()),
             ..AgentAuthSpec::default()
         };
-        let d = spec.desired_oidc(GATEWAY).unwrap().unwrap();
+        let d = spec
+            .desired_oidc(GATEWAY, &Default::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(d.application_slug, "hermes");
         assert_eq!(d.application_name, "gateway");
         assert_eq!(d.client_id, "hermes-webapp");
@@ -265,23 +388,23 @@ mod tests {
             ..AgentAuthSpec::default()
         };
         assert_eq!(
-            spec.desired_oidc(GATEWAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY, &Default::default()).unwrap_err(),
             AuthSpecError::MissingPublicUrl
         );
         spec.public_url = Some("http://hermes.dataknife.net".into());
         assert!(matches!(
-            spec.desired_oidc(GATEWAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY, &Default::default()).unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net/auth".into());
         assert!(matches!(
-            spec.desired_oidc(GATEWAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY, &Default::default()).unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net".into());
         spec.allowed_users.clear();
         assert_eq!(
-            spec.desired_oidc(GATEWAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY, &Default::default()).unwrap_err(),
             AuthSpecError::MissingUsers
         );
     }

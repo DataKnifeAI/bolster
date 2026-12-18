@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<!-- Approved director chrome. Demo data (lee / nprd-apps). Not served until director HTTP. Friday is Desktop-only. -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bolster · Director</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@200..900&family=Oswald:wght@200..700&display=swap">
+<style>
+  /* Desktop nous-alt: light blue / dark mission-blue. Accent #0053FD both modes. */
+  html[data-theme="light"] {
+    --background: #F8FAFF;
+    --chrome: #F3F7FF;
+    --card: #ffffff;
+    --foreground: #17171A;
+    --muted: #666678;
+    --midground: #0053FD;
+    --ok: #1f8a65;
+    --warn: #db704b;
+    --on-accent: #FCFCFC;
+    --border: color-mix(in srgb, #0053FD 22%, transparent);
+    --scrim: rgba(23, 23, 26, 0.45);
+    --input: color-mix(in srgb, #0053FD 8%, #ffffff);
+  }
+  html[data-theme="dark"] {
+    --background: #06102A;
+    --chrome: #040C1F;
+    --card: #0A1A42;
+    --foreground: #E8EEFF;
+    --muted: #8AA0D4;
+    --midground: #4a84fe;
+    --ok: #7ddea8;
+    --warn: #FFD08A;
+    --on-accent: #FCFCFC;
+    --border: #1A3A78;
+    --scrim: rgba(4, 10, 28, 0.72);
+    --input: #081530;
+  }
+  :root {
+    --radius: 0.5rem;
+    --sans: "Mona Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --display: "Oswald", var(--sans);
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--background); color: var(--foreground); font: 15px/1.55 var(--sans); }
+  button, select, textarea, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--midground); }
+  .app { display: grid; grid-template-columns: 232px 1fr; height: 100%; }
+  aside {
+    display: grid; grid-template-rows: auto 1fr auto;
+    background: var(--chrome); border-right: 1px solid var(--border);
+  }
+  .brand {
+    padding: 18px 16px 12px;
+    font-family: var(--display); font-weight: 400; font-size: 18px;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--midground);
+  }
+  .brand small {
+    display: block; margin-top: 4px; font-family: var(--sans);
+    letter-spacing: 0.04em; font-weight: 500; color: var(--muted);
+    font-size: 12px; text-transform: none;
+  }
+  nav { padding: 8px; overflow: auto; }
+  .sec { margin: 14px 8px 6px; font-size: 12px; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; }
+  nav button {
+    width: 100%; display: flex; align-items: center; gap: 10px;
+    background: transparent; border: 0; border-radius: var(--radius);
+    padding: 8px 10px; color: var(--muted); text-align: left;
+  }
+  nav button svg { width: 16px; height: 16px; flex: none; }
+  nav button:hover { color: var(--foreground); background: var(--card); }
+  nav button[aria-current="page"] { color: var(--midground); background: var(--card); }
+  .strip {
+    border-top: 1px solid var(--border); padding: 12px 14px;
+    font-size: 12px; color: var(--muted); display: grid; gap: 8px;
+  }
+  .strip b { color: var(--foreground); font-weight: 600; }
+  .live { color: var(--ok); font-family: var(--mono); }
+  .theme { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .theme button {
+    min-height: 32px; border: 1px solid var(--border); border-radius: var(--radius);
+    background: transparent; font-size: 12px;
+  }
+  .theme button[aria-pressed="true"] {
+    background: var(--midground); color: var(--on-accent); border-color: var(--midground);
+  }
+  main { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto 1fr; }
+  .pagehead {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 16px 24px; border-bottom: 1px solid var(--border);
+  }
+  .pagehead h1 {
+    margin: 0; font-family: var(--display); font-weight: 400;
+    font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .pagehead p { margin: 0; color: var(--muted); font-size: 13px; flex: 1; min-width: 12rem; }
+  .pane { display: none; overflow: auto; }
+  .pane.on { display: block; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: transparent; border: 1px solid var(--border); padding: 8px 12px;
+    min-height: 36px; border-radius: var(--radius); font-size: 13px;
+  }
+  .btn svg { width: 16px; height: 16px; flex: none; }
+  .btn.icon { position: relative; padding: 8px; min-width: 36px; justify-content: center; }
+  .btn.icon:hover::after, .btn.icon:focus-visible::after {
+    content: attr(aria-label);
+    position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%);
+    white-space: nowrap; z-index: 3;
+    background: var(--card); color: var(--foreground); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 4px 8px; font-size: 12px; font-weight: 500;
+    pointer-events: none;
+  }
+  .btn:hover { border-color: var(--midground); }
+  .btn.primary { background: var(--midground); border-color: var(--midground); color: var(--on-accent); font-weight: 600; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .spaces { display: grid; grid-template-columns: 260px 1fr; min-height: 100%; }
+  .list { border-right: 1px solid var(--border); }
+  .row {
+    width: calc(100% - 16px); margin: 4px 8px; text-align: left; background: transparent;
+    border: 0; border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 2px;
+  }
+  .row:hover, .row[aria-selected="true"] { background: var(--card); }
+  .row .n { font-weight: 500; }
+  .row .m { color: var(--muted); font-size: 12px; display: flex; gap: 8px; }
+  .st { font: 12px/1 var(--mono); }
+  .st.running, .st.connected { color: var(--ok); }
+  .st.unclaimed, .st.waiting { color: var(--warn); }
+  .st.stopped, .st.provisioning, .st.disconnected { color: var(--muted); }
+  .inspect { padding: 24px 28px 48px; max-width: 760px; }
+  .inspect h2 {
+    margin: 0 0 2px; font-family: var(--display); font-weight: 400;
+    font-size: 26px; letter-spacing: 0.04em;
+  }
+  .slug { font: 12px/1.5 var(--mono); color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 24px; }
+  dl { display: grid; grid-template-columns: 128px 1fr; gap: 10px 16px; margin: 0; }
+  dt { color: var(--muted); font-size: 13px; }
+  dd { margin: 0; font: 13px/1.5 var(--mono); word-break: break-all; }
+  .note { margin-top: 24px; color: var(--muted); font-size: 13px; max-width: 56ch; }
+  .panel {
+    margin-top: 28px; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--card); padding: 16px 18px; display: grid; gap: 12px;
+  }
+  .panel h3, .prov h3 {
+    margin: 0; font-family: var(--display); font-weight: 400;
+    font-size: 16px; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .panel .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .panel ol { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 720px) { .panel .cols { grid-template-columns: 1fr; } }
+  .wrap { padding: 24px 28px 48px; max-width: 1100px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 12px 8px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 13px; }
+  th { color: var(--muted); font-weight: 500; }
+  td.mono, .mono { font-family: var(--mono); font-size: 12px; }
+  .filters { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
+  .filters button[aria-pressed="true"] { background: var(--card); color: var(--midground); border-color: var(--border); }
+  .empty { color: var(--muted); padding: 24px 12px; }
+  .toast {
+    position: fixed; bottom: 16px; left: 248px; background: var(--card); color: var(--foreground);
+    border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 10px 12px; font: 12px/1.3 var(--mono); display: none; z-index: 4;
+  }
+  tr.pick { cursor: pointer; }
+  tr.pick:hover, tr.pick[data-on="1"] { background: var(--card); }
+  svg.graph { width: 100%; height: auto; display: block; margin-top: 8px; }
+  .prov { display: grid; gap: 8px; max-width: 640px; }
+  .prov-row {
+    width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    text-align: left; background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 12px 14px;
+  }
+  .prov-row.featured { border-color: var(--midground); }
+  .prov-row:hover { border-color: var(--midground); }
+  .prov-row .t { font-weight: 600; }
+  .prov-row .p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .tag {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--midground) 16%, transparent);
+    color: var(--midground);
+  }
+  .tag.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+  .modal {
+    position: fixed; inset: 0; background: var(--scrim); display: none;
+    align-items: center; justify-content: center; z-index: 8; padding: 24px;
+  }
+  .modal.on { display: flex; }
+  .sheet {
+    width: min(440px, 100%); background: var(--background); color: var(--foreground);
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 22px;
+    display: grid; gap: 12px;
+  }
+  .sheet h2 {
+    margin: 0; font-family: var(--display); font-weight: 400;
+    font-size: 20px; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .code {
+    font: 22px/1.2 var(--mono); letter-spacing: 0.12em;
+    padding: 12px; text-align: center; background: var(--card); border: 1px dashed var(--border);
+    border-radius: var(--radius);
+  }
+  .fields { display: grid; gap: 12px; }
+  .field { display: grid; gap: 4px; }
+  .field label { font-size: 12px; color: var(--muted); letter-spacing: 0.04em; }
+  .field select, .field input, .field textarea {
+    background: var(--input); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 8px 10px; min-height: 36px;
+  }
+  .field textarea { min-height: 180px; font: 12px/1.45 var(--mono); resize: vertical; }
+  details.adv { margin-top: 8px; }
+  details.adv > summary {
+    cursor: pointer; font-family: var(--display); letter-spacing: 0.06em;
+    text-transform: uppercase; font-size: 16px; list-style: none;
+  }
+  details.adv > summary::-webkit-details-marker { display: none; }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; }
+    aside { display: none; }
+    .spaces { grid-template-columns: 1fr; }
+    .toast { left: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand">BOLSTER<small>director</small></div>
+    <nav>
+      <div class="sec">YOU</div>
+      <button type="button" data-tab="spaces" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>
+        Spaces
+      </button>
+      <button type="button" data-tab="models">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M4 8h16M4 16h16"/></svg>
+        Models
+      </button>
+      <div class="sec">ADMIN</div>
+      <button type="button" data-tab="audit">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
+        Audit
+      </button>
+      <button type="button" data-tab="fleet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+        Fleet
+      </button>
+    </nav>
+    <div class="strip" id="strip"></div>
+  </aside>
+  <main>
+    <div class="pagehead" id="head"></div>
+    <section id="spaces" class="pane on"></section>
+    <section id="models" class="pane"></section>
+    <section id="audit" class="pane"></section>
+    <section id="fleet" class="pane"></section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+<div class="modal" id="oauth" role="dialog" aria-modal="true" aria-labelledby="oauth-title"></div>
+<script>
+const PROVIDERS = [
+  { id: "nous", title: "Nous Portal", pitch: "One OAuth. Models and hosted tools on one bill.", featured: true, url: "https://portal.nousresearch.com/device", code: "NOUS-4K2P", model: "Hermes-4.3-36B", models: ["Hermes-4.3-36B", "Hermes-4-70B", "Grok 4.3", "Qwen3.7-Max"] },
+  { id: "xai-oauth", title: "xAI Grok", pitch: "Click the link. SuperGrok or X Premium+ — no API key.", url: "https://accounts.x.ai/device", code: "XAI-7M3Q", model: "grok-4.3", models: ["grok-4.3", "grok-4", "grok-3"] },
+  { id: "openai-codex", title: "ChatGPT or Codex", pitch: "Attach a ChatGPT / Codex subscription.", url: "https://auth.openai.com/device", code: "OAI-2N8R", model: "gpt-5.2", models: ["gpt-5.2", "gpt-5.1-codex"] },
+  { id: "minimax-oauth", title: "MiniMax", pitch: "Sign in with MiniMax. No key paste.", url: "https://api.minimax.io/device", code: "MMX-9C1T", model: "MiniMax-M2.7", models: ["MiniMax-M2.7", "MiniMax-M1"] },
+  { id: "qwen-oauth", title: "Qwen Code", pitch: "Attach a Qwen Code subscription.", url: "https://chat.qwen.ai/device", code: "QWN-5H6V", model: "qwen3.7-max", models: ["qwen3.7-max", "qwen3.6-35b"] },
+];
+function defaultCfg() {
+  return {
+    personality: "helpful",
+    approvals: "smart",
+    timezone: "America/Los_Angeles",
+    memory: true,
+    context: "128000",
+    image: "auto",
+  };
+}
+function hostFor(hash) { return hash + ".hermes.dataknife.net"; }
+function urlFor(hash) { return "https://" + hostFor(hash); }
+function yamlFor(s) {
+  const p = provider(s.llm.id);
+  const providerId = p ? (s.llm.id === "xai-oauth" ? "xai" : s.llm.id.replace(/-oauth$/, "")) : "nous";
+  const c = s.cfg;
+  return [
+    "model:",
+    "  provider: " + (s.llm.id ? providerId : "nous"),
+    "  default: " + (s.llm.model || "Hermes-4.3-36B"),
+    "display:",
+    "  personality: " + c.personality,
+    "  show_reasoning: true",
+    "approvals:",
+    "  mode: " + c.approvals,
+    "memory:",
+    "  memory_enabled: " + c.memory,
+    "timezone: " + c.timezone,
+    "agent:",
+    "  image_input_mode: " + c.image,
+    "model_context_length: " + c.context,
+  ].join("\n");
+}
+function blankSpace(extra) {
+  return Object.assign({
+    phase: "running", owner: "", pvc: "empty", last: "now",
+    llm: { id: "", model: "", status: "disconnected" },
+    cfg: defaultCfg(), yaml: "",
+    note: "",
+  }, extra);
+}
+let spaces = [
+  blankSpace({
+    name: "gateway", hash: "db121", slug: "hermes-db121", url: urlFor("db121"),
+    owner: "lee", authentik: "hermes-db121", client: "hermes-db121-webapp",
+    pvc: "8.2 GiB", last: "2 min ago",
+    llm: { id: "xai-oauth", model: "grok-4.3", status: "connected" },
+    note: "Your space. Ingress host is the hash only. Label Friday locally.",
+  }),
+  blankSpace({
+    name: "warm-2", hash: "66e4f", slug: "hermes-66e4f",
+    url: urlFor("66e4f"),
+    phase: "unclaimed",
+    authentik: "hermes-66e4f", client: "hermes-66e4f-webapp",
+    last: "idle",
+    note: "Warm pool replica. Not assigned. Request space takes it.",
+  }),
+];
+spaces.forEach(s => { s.yaml = yamlFor(s); });
+let selected = "gateway";
+let auditFilter = "all";
+let auditPick = "gateway";
+let oauthTimer = 0;
+let signedIn = true;
+const me = "lee";
+function $(id) { return document.getElementById(id); }
+function mine() { return spaces.filter(s => s.owner === me); }
+function provider(id) { return PROVIDERS.find(p => p.id === id); }
+function llmLabel(s) {
+  if (!s.llm || !s.llm.id) return "not attached";
+  const p = provider(s.llm.id);
+  return (p ? p.title : s.llm.id) + " · " + s.llm.model;
+}
+function toast(msg) {
+  const el = $("toast"); el.textContent = msg; el.style.display = "block";
+  clearTimeout(toast._t); toast._t = setTimeout(() => { el.style.display = "none"; }, 2200);
+}
+function logout() {
+  signedIn = false;
+  closeOauth();
+  toast("signed out");
+  render();
+}
+function signin() {
+  signedIn = true;
+  toast("signed in · " + me);
+  showTab("spaces");
+}
+function renderStrip() {
+  const mode = document.documentElement.dataset.theme || "light";
+  $("strip").innerHTML = `
+    <div><span class="live">live</span> · nprd-apps</div>
+    ${signedIn ? `<div>signed in <b>${me}</b> · admin</div>
+      <button type="button" class="btn" data-logout="1" style="width:100%;justify-content:center">Log out</button>`
+      : `<div>not signed in</div>
+      <button type="button" class="btn primary" data-signin="1" style="width:100%;justify-content:center">Sign in</button>`}
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-theme-set="light" aria-pressed="${mode === "light"}">Light</button>
+      <button type="button" data-theme-set="dark" aria-pressed="${mode === "dark"}">Dark</button>
+    </div>`;
+}
+function setTheme(mode, announce) {
+  document.documentElement.dataset.theme = mode;
+  localStorage.setItem("director-theme", mode);
+  document.querySelectorAll("[data-theme-set]").forEach(b => {
+    b.setAttribute("aria-pressed", b.dataset.themeSet === mode ? "true" : "false");
+  });
+  if (announce) toast(mode === "dark" ? "dark blue" : "light blue");
+}
+function showTab(id) {
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === id));
+  document.querySelectorAll("nav button[data-tab]").forEach(b => {
+    if (b.dataset.tab === id) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
+  render();
+}
+function copy(text) {
+  navigator.clipboard.writeText(text).then(() => toast("copied")).catch(() => toast(text));
+}
+function toggle(name) {
+  const s = spaces.find(x => x.name === name);
+  if (!s || !s.owner) return;
+  s.phase = s.phase === "running" ? "stopped" : "running";
+  toast(s.name + " " + s.phase); render();
+}
+function nextHash() {
+  for (let i = 0; i < 16; i++) {
+    const hash = Array.from(crypto.getRandomValues(new Uint8Array(3))).map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 5);
+    if (!spaces.some(s => s.hash === hash)) return hash;
+  }
+  throw new Error("space hash collision");
+}
+function requestSpace() {
+  const warm = spaces.find(s => s.phase === "unclaimed");
+  if (warm) {
+    warm.owner = me; warm.phase = "running"; warm.last = "just now";
+    warm.note = "Taken from the warm pool. Owner is this Authentik session (" + me + ").";
+    selected = warm.name; auditPick = warm.name;
+    showTab("spaces"); toast("space ready · " + warm.slug);
+    return;
+  }
+  const n = spaces.filter(s => s.name.startsWith("space-")).length + 1;
+  const name = "space-" + n;
+  const hash = nextHash();
+  const slug = "hermes-" + hash;
+  const s = blankSpace({
+    name, hash, slug, url: urlFor(hash),
+    phase: "provisioning", owner: me, authentik: slug, client: slug + "-webapp",
+    pvc: "provisioning",
+    note: "Creating STS, PVC, Ingress " + hostFor(hash) + ", Authentik app. Operator ensures *.hermes.dataknife.net cert.",
+  });
+  s.yaml = yamlFor(s);
+  spaces.push(s);
+  selected = name; auditPick = name;
+  showTab("spaces"); toast("provisioning");
+  setTimeout(() => {
+    const x = spaces.find(z => z.name === name);
+    if (!x) return;
+    x.phase = "running"; x.pvc = "empty"; x.note = "Ready. Attach a model, then Desktop label Friday locally.";
+    render();
+  }, 1200);
+}
+function closeOauth() {
+  clearTimeout(oauthTimer);
+  $("oauth").classList.remove("on");
+  $("oauth").innerHTML = "";
+}
+function attach(spaceName, providerId) {
+  const s = spaces.find(x => x.name === spaceName);
+  const p = provider(providerId);
+  if (!s || !p || s.owner !== me) return;
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet">
+      <h2 id="oauth-title">Attach ${p.title}</h2>
+      <p class="note" style="margin:0">Same as Hermes Desktop. Open the link, approve the code. Tokens land on this space’s PVC — no API key.</p>
+      <div class="code">${p.code}</div>
+      <div class="actions" style="margin:0">
+        <button type="button" class="btn primary" data-open="${p.url}">Verification page</button>
+        <button type="button" class="btn" data-copy="${p.code}">Copy code</button>
+      </div>
+      <div class="slug" id="oauth-wait">waiting for approval…</div>
+      <button type="button" class="btn" data-oauth-close="1">Cancel</button>
+    </div>`;
+  window.open(p.url, "_blank", "noopener");
+  oauthTimer = setTimeout(() => {
+    s.llm = { id: p.id, model: p.model, status: "connected" };
+    s.yaml = yamlFor(s);
+    s.last = "just now";
+    const w = $("oauth-wait");
+    if (w) w.innerHTML = '<span class="st connected">connected</span> · default ' + p.model;
+    toast(p.title + " attached · default " + p.model);
+    setTimeout(() => { closeOauth(); render(); }, 900);
+  }, 1600);
+}
+function setDefault(spaceName, model) {
+  const s = spaces.find(x => x.name === spaceName);
+  if (!s || s.owner !== me || !s.llm.id) return;
+  s.llm.model = model;
+  s.yaml = yamlFor(s);
+  s.last = "just now";
+  toast("default model · " + model);
+  render();
+}
+function saveCfg(spaceName, form) {
+  const s = spaces.find(x => x.name === spaceName);
+  if (!s || s.owner !== me) return;
+  const fd = new FormData(form);
+  s.cfg = {
+    personality: fd.get("personality"),
+    approvals: fd.get("approvals"),
+    timezone: fd.get("timezone"),
+    memory: fd.get("memory") === "on",
+    context: fd.get("context"),
+    image: fd.get("image"),
+  };
+  const raw = fd.get("yaml");
+  s.yaml = raw && String(raw).trim() ? String(raw) : yamlFor(s);
+  s.last = "just now";
+  toast("config saved on " + s.name);
+  render();
+}
+function heads() {
+  if (!signedIn) {
+    $("head").innerHTML = `<h1>SIGN IN</h1><p>Authentik SSO. Spaces bind owner from this session.</p>`;
+    return;
+  }
+  const on = document.querySelector(".pane.on");
+  const tab = on ? on.id : "spaces";
+  const titles = {
+    spaces: ["SPACES", "Your Hermes instances. Request assigns you immediately."],
+    models: ["MODELS", "Attach a subscription, then pick the default model for this space."],
+    audit: ["AUDIT", "Every instance on the cluster. Warm pool included."],
+    fleet: ["FLEET", "GitOps quota. Identity from Authentik, not git."],
+  };
+  const [h, p] = titles[tab];
+  $("head").innerHTML = `<h1>${h}</h1><p>${p}</p>` +
+    (tab === "spaces" ? `<button type="button" class="btn primary" data-request="1">Request space</button>` : "");
+}
+function modelSelect(s) {
+  const p = provider(s.llm && s.llm.id);
+  if (!p) {
+    return `<p class="note" style="margin:0">Attach a subscription first. The default-model list is that provider’s catalog only.</p>`;
+  }
+  return `
+    <div class="field">
+      <label for="def-${s.name}">Default model · ${p.title}</label>
+      <select id="def-${s.name}" data-default-space="${s.name}">
+        ${p.models.map(m => `<option ${m === s.llm.model ? "selected" : ""}>${m}</option>`).join("")}
+      </select>
+    </div>
+    <p class="note" style="margin:0">Only ${p.title} models. Switch the subscription to see another catalog.</p>`;
+}
+function advanced(s) {
+  const c = s.cfg;
+  return `
+    <details class="adv panel">
+      <summary>Advanced</summary>
+      <p class="note" style="margin:0">Common Desktop settings for this instance. Raw YAML is ~/.hermes/config.yaml on the PVC.</p>
+      <form data-cfg="${s.name}">
+        <div class="fields">
+          <div class="field">
+            <label>Personality</label>
+            <select name="personality">
+              ${["helpful","concise","witty","nerdy"].map(v => `<option ${c.personality===v?"selected":""}>${v}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label>Approvals</label>
+            <select name="approvals">
+              ${["smart","manual","off"].map(v => `<option ${c.approvals===v?"selected":""}>${v}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label>Timezone</label>
+            <input name="timezone" value="${c.timezone}">
+          </div>
+          <div class="field">
+            <label>Memory</label>
+            <select name="memory">
+              <option value="on" ${c.memory?"selected":""}>on</option>
+              <option value="off" ${c.memory?"":"selected"}>off</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Context length</label>
+            <input name="context" value="${c.context}">
+          </div>
+          <div class="field">
+            <label>Image input</label>
+            <select name="image">
+              ${["auto","native","text"].map(v => `<option ${c.image===v?"selected":""}>${v}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label>Raw YAML</label>
+            <textarea name="yaml" spellcheck="false">${s.yaml.replace(/</g,"&lt;")}</textarea>
+          </div>
+        </div>
+        <div class="actions" style="margin:12px 0 0">
+          <button type="submit" class="btn primary">Save config</button>
+        </div>
+      </form>
+    </details>`;
+}
+function inspect(s) {
+  const mineIt = s.owner === me;
+  const deep = "hermes://open/settings";
+  return `
+    <h2>${s.name}</h2>
+    <div class="slug">${s.slug} · ${hostFor(s.hash)}</div>
+    <div class="actions">
+      <button type="button" class="btn" ${s.owner ? "" : "disabled"} data-toggle="${s.name}">${s.phase === "stopped" ? "Start" : "Stop"}</button>
+      <button type="button" class="btn primary icon" data-open="${s.url}" aria-label="Hermes Web"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><circle cx="6.5" cy="7" r="0.7" fill="currentColor" stroke="none"/></svg></button>
+      <button type="button" class="btn primary icon" data-deeplink="${deep}" aria-label="Hermes Desktop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="12" rx="1.5"/><path d="M8 21h8M12 15v6"/></svg></button>
+    </div>
+    <dl>
+      <dt>URL</dt><dd>${s.url}</dd>
+      <dt>Ingress</dt><dd>${hostFor(s.hash)}</dd>
+      <dt>TLS</dt><dd>*.hermes.dataknife.net · operator Let's Encrypt DNS-01</dd>
+      <dt>Owner</dt><dd>${s.owner || "— unassigned (warm pool)"}</dd>
+      <dt>Default model</dt><dd>${llmLabel(s)}</dd>
+      <dt>Authentik</dt><dd>${s.authentik}</dd>
+      <dt>Client</dt><dd>${s.client}</dd>
+      <dt>PVC</dt><dd>${s.pvc}</dd>
+      <dt>Last</dt><dd>${s.last}</dd>
+    </dl>
+    ${mineIt ? `
+    <div class="panel">
+      <h3>LLM</h3>
+      ${modelSelect(s)}
+      <div class="actions" style="margin:0">
+        <button type="button" class="btn primary" data-tab="models">${s.llm.id ? "Change subscription" : "Attach subscription"}</button>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Connect Desktop / Mobile</h3>
+      <p class="note" style="margin:0">Desktop uses <span class="mono">hermes://open/settings</span>. There is no add-machine deep link — paste the machine URL after the app opens. Mobile: paste the same URL.</p>
+      <div class="cols">
+        <div>
+          <strong>Desktop</strong>
+          <ol>
+            <li><a href="https://hermesagent.com/desktop" target="_blank" rel="noopener">Get Desktop</a></li>
+            <li>Hermes Desktop (deep link) or Settings → Machines → Add connection → Remote</li>
+            <li>Machine URL: ${s.url} (no port)</li>
+            <li>Sign in. Label Friday locally — not in Authentik</li>
+          </ol>
+        </div>
+        <div>
+          <strong>Mobile</strong>
+          <ol>
+            <li><a href="https://hermesagent.com/mobile" target="_blank" rel="noopener">Get Mobile</a></li>
+            <li>Connect to a Self-Hosted Server → Direct</li>
+            <li>Paste the same URL, no :9120</li>
+            <li>Connect, then sign in</li>
+          </ol>
+        </div>
+      </div>
+      <div class="actions" style="margin:4px 0 0">
+        <button type="button" class="btn" data-copy="${s.url}">Copy machine URL</button>
+      </div>
+    </div>
+    ${advanced(s)}` : `<p class="note">${s.note}</p>`}`;
+}
+function renderSpaces() {
+  const list = mine();
+  const s = list.find(x => x.name === selected) || list[0];
+  if (s) selected = s.name;
+  $("spaces").innerHTML = `
+    <div class="spaces">
+      <div class="list">
+        ${list.map(x => `
+          <button type="button" class="row" aria-selected="${s && x.name === s.name}" data-pick="${x.name}">
+            <div class="n">${x.name}</div>
+            <div class="m"><span class="st ${x.phase}">${x.phase}</span><span>${x.url.replace("https://","")}</span></div>
+          </button>`).join("") || '<div class="empty">No space yet. Request one.</div>'}
+      </div>
+      <div class="inspect">${s ? inspect(s) : '<p class="note">Request a space. You become owner from this sign-in. There is no separate claim step.</p>'}</div>
+    </div>`;
+}
+function renderModels() {
+  const list = mine();
+  const s = list.find(x => x.name === selected) || list[0];
+  if (s) selected = s.name;
+  $("models").innerHTML = `
+    <div class="wrap">
+      ${s ? `
+      <p class="note" style="margin:0 0 16px">Attaching to <b>${s.name}</b> · ${s.slug}. Tokens stay on that PVC. After attach, pick the default model (POST /api/model/set).</p>
+      <div class="panel" style="margin:0 0 16px;max-width:640px">${modelSelect(s)}</div>
+      <div class="prov">
+        ${PROVIDERS.map(p => {
+          const on = s.llm.id === p.id;
+          return `
+          <button type="button" class="prov-row${p.featured ? " featured" : ""}" data-attach="${p.id}">
+            <span>
+              <span class="t">${p.title}</span>
+              ${p.featured ? ' <span class="tag">recommended</span>' : ""}
+              ${on ? ' <span class="tag ok">default</span>' : ""}
+              <div class="p">${p.pitch}</div>
+            </span>
+            <span class="slug">${on ? s.llm.model : "click to attach"}</span>
+          </button>`;
+        }).join("")}
+      </div>` : '<p class="note">Request a space first. Then attach a subscription.</p>'}
+    </div>`;
+}
+function renderAudit() {
+  const rows = spaces.filter(s => auditFilter === "all" || s.phase === auditFilter);
+  const pick = spaces.find(s => s.name === auditPick) || rows[0];
+  $("audit").innerHTML = `
+    <div class="wrap">
+      <div class="filters">
+        ${["all","running","unclaimed","stopped"].map(f =>
+          `<button type="button" class="btn" data-filter="${f}" aria-pressed="${auditFilter===f}">${f}</button>`
+        ).join("")}
+      </div>
+      <table>
+        <thead><tr><th>Name</th><th>Owner</th><th>Phase</th><th>Default model</th><th>Slug</th><th>Last</th></tr></thead>
+        <tbody>
+          ${rows.map(s => `<tr class="pick" data-on="${pick && pick.name===s.name ? 1 : 0}" data-audit="${s.name}">
+            <td>${s.name}</td>
+            <td class="mono">${s.owner || "—"}</td>
+            <td><span class="st ${s.phase}">${s.phase}</span></td>
+            <td class="mono">${llmLabel(s)}</td>
+            <td class="mono">${s.slug}</td>
+            <td>${s.last}</td>
+          </tr>`).join("") || '<tr><td colspan="6" class="empty">No rows</td></tr>'}
+        </tbody>
+      </table>
+      ${pick ? `<div class="inspect" style="padding:24px 0 0">${inspect(pick)}</div>` : ""}
+    </div>`;
+}
+function renderFleet() {
+  $("fleet").innerHTML = `
+    <div class="wrap">
+      <table>
+        <thead><tr><th>Field</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Fleet</td><td class="mono">hermes · replicas 2</td></tr>
+          <tr><td>Quota</td><td class="mono">maxPerUser 1</td></tr>
+          <tr><td>Yours</td><td class="mono">${mine().length}</td></tr>
+          <tr><td>Unassigned pool</td><td class="mono">${spaces.filter(s => !s.owner).length}</td></tr>
+          <tr><td>Director SSO</td><td class="mono">Authentik group</td></tr>
+          <tr><td>Ingress host</td><td class="mono">&lt;hash&gt;.hermes.dataknife.net</td></tr>
+          <tr><td>TLS</td><td class="mono">Certificate *.hermes.dataknife.net · Let's Encrypt DNS-01 (operator)</td></tr>
+        </tbody>
+      </table>
+      <p class="note" style="margin:20px 0 8px">Request space binds the signed-in user. Warm replicas exist so that is fast. Users never press Claim.</p>
+      <svg class="graph" viewBox="0 0 920 170" role="img" aria-label="Request binds Authentik user to a Hermes instance">
+        <rect x="8" y="50" width="160" height="70" rx="8" fill="var(--card)" stroke="var(--border)"/>
+        <text x="88" y="80" text-anchor="middle" fill="var(--midground)" font-family="Mona Sans, system-ui" font-size="13">Authentik</text>
+        <text x="88" y="100" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">lee</text>
+        <path d="M168 85 H 214" stroke="var(--midground)" fill="none"/>
+        <rect x="214" y="50" width="170" height="70" rx="8" fill="var(--card)" stroke="var(--midground)"/>
+        <text x="299" y="80" text-anchor="middle" fill="var(--foreground)" font-family="Mona Sans, system-ui" font-size="13">Director</text>
+        <text x="299" y="100" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">Request space</text>
+        <path d="M384 85 H 430" stroke="var(--midground)" fill="none"/>
+        <rect x="430" y="18" width="200" height="58" rx="8" fill="var(--card)" stroke="var(--border)"/>
+        <text x="530" y="42" text-anchor="middle" fill="var(--warn)" font-family="Mona Sans, system-ui" font-size="13">Warm replica</text>
+        <text x="530" y="60" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">admin sees these</text>
+        <rect x="430" y="94" width="200" height="58" rx="8" fill="var(--card)" stroke="var(--ok)"/>
+        <text x="530" y="118" text-anchor="middle" fill="var(--ok)" font-family="Mona Sans, system-ui" font-size="13">Your space</text>
+        <text x="530" y="136" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">owner = lee</text>
+        <path d="M530 76 V 94" stroke="var(--midground)" fill="none"/>
+        <path d="M630 123 H 676" stroke="var(--ok)" fill="none"/>
+        <rect x="676" y="94" width="220" height="58" rx="8" fill="var(--card)" stroke="var(--border)"/>
+        <text x="786" y="118" text-anchor="middle" fill="var(--foreground)" font-family="Mona Sans, system-ui" font-size="13">STS + PVC</text>
+        <text x="786" y="136" text-anchor="middle" fill="var(--muted)" font-family="ui-monospace, SF Mono, monospace" font-size="12">&lt;hash&gt;.hermes…</text>
+      </svg>
+    </div>`;
+}
+function render() {
+  renderStrip();
+  if (!signedIn) {
+    document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "spaces"));
+    heads();
+    $("spaces").innerHTML = `
+      <div class="wrap">
+        <div class="panel" style="max-width:360px;margin:0">
+          <h3>Authentik</h3>
+          <p class="note" style="margin:0">Director identity is this session. Request space assigns you as owner. Log out ends it.</p>
+          <div class="actions" style="margin:12px 0 0">
+            <button type="button" class="btn primary" data-signin="1">Sign in</button>
+          </div>
+        </div>
+      </div>`;
+    return;
+  }
+  heads();
+  if ($("spaces").classList.contains("on")) renderSpaces();
+  if ($("models").classList.contains("on")) renderModels();
+  if ($("audit").classList.contains("on")) renderAudit();
+  if ($("fleet").classList.contains("on")) renderFleet();
+}
+document.body.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-set],[data-attach],[data-oauth-close],[data-deeplink],[data-logout],[data-signin]");
+  if (!t) {
+    if (e.target.id === "oauth") closeOauth();
+    return;
+  }
+  if (t.dataset.themeSet) setTheme(t.dataset.themeSet, true);
+  else if (t.dataset.logout) logout();
+  else if (t.dataset.signin) signin();
+  else if (t.dataset.tab) { if (!signedIn) { toast("sign in first"); return; } showTab(t.dataset.tab); }
+  else if (t.dataset.pick) { selected = t.dataset.pick; render(); }
+  else if (t.dataset.audit) { auditPick = t.dataset.audit; render(); }
+  else if (t.dataset.filter) { auditFilter = t.dataset.filter; render(); }
+  else if (t.dataset.toggle) toggle(t.dataset.toggle);
+  else if (t.dataset.open) window.open(t.dataset.open, "_blank", "noopener");
+  else if (t.dataset.copy) copy(t.dataset.copy);
+  else if (t.dataset.request) requestSpace();
+  else if (t.dataset.attach) attach(selected, t.dataset.attach);
+  else if (t.dataset.oauthClose) closeOauth();
+  else if (t.dataset.deeplink) { window.location.href = t.dataset.deeplink; toast("opening Desktop"); }
+});
+document.body.addEventListener("change", (e) => {
+  const sel = e.target.closest("[data-default-space]");
+  if (sel) setDefault(sel.dataset.defaultSpace, sel.value);
+});
+document.body.addEventListener("submit", (e) => {
+  const form = e.target.closest("form[data-cfg]");
+  if (!form) return;
+  e.preventDefault();
+  saveCfg(form.dataset.cfg, form);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOauth(); });
+const saved = localStorage.getItem("director-theme");
+if (saved === "dark" || saved === "light") setTheme(saved, false);
+render();
+</script>
+</body>
+</html>

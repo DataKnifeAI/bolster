@@ -106,12 +106,13 @@ That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
 `https://hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
 Authentik application name defaults to the Agent name (`gateway`). Backend slug is `hermes-<hash>` of
-`cluster/namespace/name` (`nprd-apps/hermes/gateway` → `hermes-db121353fc0292ba`,
-client `hermes-db121353fc0292ba-webapp`). Slice 0 ConfigMap still uses the hand-rolled
-`hermes-webapp` until M3 cutover. Set `BOLSTER_OIDC_APP_SLUG` /
-`BOLSTER_OIDC_CLIENT_ID` only to talk to that leftover client. Users must
-already exist in Authentik. Keep `HERMES_DASHBOARD_SESSION_TOKEN` until Sign
-in is human-proven.
+`cluster/namespace/name` (`nprd-apps/hermes/gateway` → `hermes-db121`,
+client `hermes-db121-webapp`). Ingress host after cutover is
+`db121.hermes.dataknife.net` (hash only). Slice 0 ConfigMap still uses the
+hand-rolled `hermes-webapp` and apex `hermes.dataknife.net` until M3. Set
+`BOLSTER_OIDC_APP_SLUG` / `BOLSTER_OIDC_CLIENT_ID` only to talk to that leftover
+client. Users must already exist in Authentik. Keep
+`HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.
 
 ## PVC home (not git)
 

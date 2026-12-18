@@ -76,6 +76,7 @@ Inferge / Desktop / kubectl
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [CLIENTS.md](docs/CLIENTS.md) — Desktop, gateway, ACP, Inferge, retired Coder / hermeum path
+- [DIRECTOR.md](docs/DIRECTOR.md) — self-service chrome (`web/director.html`)
 - [CRDS.md](docs/CRDS.md)
 - [PLAN.md](docs/PLAN.md)
 

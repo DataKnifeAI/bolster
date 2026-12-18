@@ -7,8 +7,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod auth;
+mod director;
 pub use auth::{
-    oidc_backend_slug, AgentAuthMode, AgentAuthSpec, AgentRef, AuthSpecError, OidcDesired,
+    claim_space_hash, occupancy_from_agents, oidc_backend_slug, space_hash, space_ingress_host,
+    space_public_url, AgentAuthMode, AgentAuthSpec, AgentRef, AuthSpecError, OidcDesired,
+    SpaceHashError, SPACE_HASH_HEX_LEN, SPACE_INGRESS_WILDCARD,
 };
 
 pub const API_GROUP: &str = "bolster.dataknife.ai";

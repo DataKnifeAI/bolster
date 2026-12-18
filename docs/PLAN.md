@@ -68,6 +68,16 @@ Prove the **same objects** the operator will later reconcile. No Hermeum chart.
 - [ ] Optional: `CURSOR_API_KEY` + `cursor-subscription-directsdk` (or xAI) on
       that instance
 
+### Director chrome
+
+Approved UI in [`web/director.html`](../web/director.html). HTTP and certs next.
+
+- [x] Spaces / Models / Audit / Fleet chrome, Authentik Sign in / Log out
+- [x] Identity: 5-hex hash, slug `hermes-<hash>`, host `<hash>.hermes.dataknife.net`
+- [ ] Director Service + Authentik app (group-gated)
+- [ ] Operator Certificate `*.hermes.dataknife.net` (Let's Encrypt DNS-01)
+- [ ] Request space creates `Agent` and binds this SSO user
+
 ### Slice 1 — Inferge on the gateway
 
 - [ ] Warm gateway claims Inferge jobs (`make verify` / tang)

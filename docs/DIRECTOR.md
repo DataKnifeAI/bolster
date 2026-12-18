@@ -1,0 +1,62 @@
+# Director
+
+Self-service chrome for Hermes spaces. GitOps once (`AgentClass` +
+`AgentFleet`). Users never add overlay YAML.
+
+Approved UI: [`web/director.html`](../web/director.html) (demo data, local
+session). Director HTTP, Ingress, and the operator Certificate are the next
+wave. Do not serve this file on a live host until that API exists.
+
+## Identity
+
+Input is `cluster/namespace/name` (Slice 0: `nprd-apps/hermes/gateway`).
+
+| Piece | Value |
+|-------|--------|
+| Hash | `sha256(input)[:5 hex]` — `db121` |
+| k8s / Authentik slug | `hermes-<hash>` — `hermes-db121` |
+| OAuth client | `{slug}-webapp` — `hermes-db121-webapp` |
+| Ingress host | `<hash>.hermes.dataknife.net` — `db121.hermes.dataknife.net` |
+| Machine URL | `https://<hash>.hermes.dataknife.net` |
+| TLS | one Certificate `*.hermes.dataknife.net`, Let's Encrypt **DNS-01**, operator-owned |
+
+`*.dataknife.net` does not cover a nested label. Apex
+`https://hermes.dataknife.net` is Slice 0 until cutover; it is not the
+per-space machine URL after cutover. LAN DNS is UniFi **Host (A)**
+`*.hermes.dataknife.net` (Alias/CNAME rejects `*`). Collision on 5 hex:
+director retries a new Agent name.
+
+**Friday** is the Hermes Desktop Remote label only. Never Authentik name,
+slug, `client_id`, Ingress host, or `metadata.name`.
+
+## Surfaces
+
+| Pane | Who | Actions |
+|------|-----|---------|
+| Spaces | signed-in user | Request space, start/stop, Hermes Web, Hermes Desktop |
+| Models | owner | device-code OAuth attach, then default model for that provider |
+| Audit / Fleet | admin | every instance, warm pool, quota |
+
+Request binds `preferred_username` immediately. No Claim control. One director
+Authentik app (group-gated); each space still gets `hermes-<hash>`.
+
+Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**
+(monitor glyph), labels on hover. Official girl mark is the same for both
+surfaces — do not use it twice. Desktop deep link is `hermes://open/settings`.
+Pairing is paste HTTPS. One **Copy machine URL**.
+
+No Catalog pane. No ACP setup. Advanced is owner-only common settings + raw
+`config.yaml`.
+
+## Session
+
+Director identity is Authentik SSO. **Log out** ends the director session.
+Signed-out chrome is **Sign in**. Space `/login` on the machine URL is a
+different app.
+
+## Chrome
+
+Hermes Webapp IA (left sidebar, Mona Sans / Oswald, 15px, `0.5rem`). Light is
+Desktop nous-alt (`#F8FAFF`, accent `#0053FD`). Dark is deeper navy than
+nous-alt `#0D2F86`: canvas `#06102A`, chrome `#040C1F`, card `#0A1A42`, accent
+`#4a84fe`.

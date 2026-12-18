@@ -13,5 +13,6 @@ spec:
     mode: oidc
     publicUrl: https://hermes.dataknife.net
     allowedUsers: [lee]
-    # slug/clientId omitted: hermes-<sha256(cluster/ns/name)[:16 hex]>
-    # nprd-apps/hermes/gateway → hermes-db121353fc0292ba / hermes-db121353fc0292ba-webapp
+    # slug/clientId omitted: hermes-<sha256(cluster/ns/name)[:5 hex]>
+    # nprd-apps/hermes/gateway → hermes-db121 / hermes-db121-webapp
+    # Ingress host (cutover): db121.hermes.dataknife.net
