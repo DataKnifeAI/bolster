@@ -8,7 +8,7 @@
 use std::env;
 use std::time::Duration;
 
-use bolster_crd::{occupancy_from_agents, AgentRef, OidcDesired};
+use bolster_crd::{adopt_oidc_slug, occupancy_from_slugs, AgentAuthMode, AgentRef, OidcDesired};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -318,6 +318,17 @@ impl Client {
         Ok(list.results.into_iter().find(|p| p.client_id == client_id))
     }
 
+    async fn list_application_slugs(&self) -> Result<Vec<String>, Error> {
+        let list: List<Application> = self
+            .json(
+                reqwest::Method::GET,
+                "/api/v3/core/applications/?page_size=100",
+                None,
+            )
+            .await?;
+        Ok(list.results.into_iter().map(|a| a.slug).collect())
+    }
+
     async fn find_application(&self, slug: &str) -> Result<Option<Application>, Error> {
         match self
             .json::<Application>(
@@ -483,7 +494,6 @@ fn authorization_redirect() -> String {
 struct Application {
     pk: String,
     name: String,
-    #[allow(dead_code)]
     slug: String,
     #[serde(default)]
     provider: Option<i32>,
@@ -548,7 +558,7 @@ fn urlencoding_lite(s: &str) -> String {
 
 /// `bolster-operator authentik-ensure` — env in, no secrets on argv.
 pub async fn run_ensure() -> Result<Option<Ensured>, Error> {
-    let spec = env_auth_spec()?;
+    let mut spec = env_auth_spec()?;
     let cluster = required_env("BOLSTER_CLUSTER")?;
     let namespace = required_env("BOLSTER_NAMESPACE")?;
     let name = required_env("BOLSTER_AGENT_NAME")?;
@@ -557,14 +567,41 @@ pub async fn run_ensure() -> Result<Option<Ensured>, Error> {
         namespace: &namespace,
         name: &name,
     };
-    let taken = occupancy_from_agents([agent])?;
+    if spec.mode == AgentAuthMode::SessionToken {
+        tracing::info!("auth.mode=session-token; skipping Authentik");
+        return Ok(None);
+    }
+    let authentik_url =
+        env::var("AUTHENTIK_URL").map_err(|_| Error::MissingEnv("AUTHENTIK_URL"))?;
+    let client = Client::from_env()?;
+    let slugs = client.list_application_slugs().await?;
+    let slug_refs: Vec<&str> = slugs.iter().map(String::as_str).collect();
+    let explicit = spec
+        .application_slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let chosen = match explicit {
+        Some(s) => s.to_string(),
+        None => adopt_oidc_slug(agent, &slug_refs),
+    };
+    if explicit.is_none() {
+        spec.application_slug = Some(chosen.clone());
+        if spec
+            .client_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+        {
+            spec.client_id = Some(format!("{chosen}-webapp"));
+        }
+    }
+    let taken = occupancy_from_slugs(&slugs, &[chosen.as_str()]);
     let Some(desired) = spec.desired_oidc(agent, &taken)? else {
         tracing::info!("auth.mode=session-token; skipping Authentik");
         return Ok(None);
     };
-    let authentik_url =
-        env::var("AUTHENTIK_URL").map_err(|_| Error::MissingEnv("AUTHENTIK_URL"))?;
-    let client = Client::from_env()?;
     let ensured = client.ensure(&desired).await?;
     let oauth = ensured.dashboard_oauth(&authentik_url);
     tracing::info!(

@@ -168,9 +168,7 @@ pub const SPACE_INGRESS_WILDCARD: &str = "*.hermes.dataknife.net";
 /// `sha256(cluster/namespace/name)` as [`SPACE_HASH_HEX_LEN`] lowercase hex.
 /// Display names are not part of this key.
 pub fn space_hash(agent: AgentRef<'_>) -> String {
-    use sha2::{Digest, Sha256};
-    let key = format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name);
-    let digest = Sha256::digest(key.as_bytes());
+    let digest = space_digest(agent);
     let mut hex = hex_lower(&digest[..3]);
     hex.truncate(SPACE_HASH_HEX_LEN);
     hex
@@ -179,6 +177,25 @@ pub fn space_hash(agent: AgentRef<'_>) -> String {
 /// Backend Authentik / k8s slug: `hermes-<hash>`.
 pub fn oidc_backend_slug(agent: AgentRef<'_>) -> String {
     format!("hermes-{}", space_hash(agent))
+}
+
+/// Pre-cutover slug `hermes-<16 hex>` from #21. Adopt if that app still exists.
+pub fn oidc_backend_slug_legacy(agent: AgentRef<'_>) -> String {
+    format!("hermes-{}", hex_lower(&space_digest(agent)[..8]))
+}
+
+/// Prefer the 5-hex slug unless only the 16-hex Authentik app exists.
+pub fn adopt_oidc_slug(agent: AgentRef<'_>, existing_slugs: &[&str]) -> String {
+    let five = oidc_backend_slug(agent);
+    if existing_slugs.iter().any(|s| *s == five) {
+        return five;
+    }
+    let sixteen = oidc_backend_slug_legacy(agent);
+    if existing_slugs.iter().any(|s| *s == sixteen) {
+        sixteen
+    } else {
+        five
+    }
 }
 
 /// Ingress DNS label is the hash only: `<hash>.hermes.dataknife.net`.
@@ -224,6 +241,35 @@ pub fn occupancy_from_agents<'a>(
         );
     }
     Ok(taken)
+}
+
+/// Occupancy from Authentik slugs. `self_slugs` are this Agent (5-hex and/or 16-hex).
+pub fn occupancy_from_slugs(
+    slugs: impl IntoIterator<Item = impl AsRef<str>>,
+    self_slugs: &[&str],
+) -> std::collections::HashMap<String, String> {
+    let mut taken = std::collections::HashMap::new();
+    for slug in slugs {
+        let slug = slug.as_ref();
+        if self_slugs.contains(&slug) {
+            continue;
+        }
+        let Some(rest) = slug.strip_prefix("hermes-") else {
+            continue;
+        };
+        if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_hexdigit()) {
+            continue;
+        }
+        let hash: String = rest.chars().take(SPACE_HASH_HEX_LEN).collect();
+        taken.insert(hash, format!("authentik:{slug}"));
+    }
+    taken
+}
+
+fn space_digest(agent: AgentRef<'_>) -> sha2::digest::Output<sha2::Sha256> {
+    use sha2::{Digest, Sha256};
+    let key = format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name);
+    Sha256::digest(key.as_bytes())
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -313,6 +359,26 @@ mod tests {
     fn space_identity_is_five_hex_hash_host() {
         assert_eq!(space_hash(GATEWAY), "db121");
         assert_eq!(oidc_backend_slug(GATEWAY), "hermes-db121");
+        assert_eq!(oidc_backend_slug_legacy(GATEWAY), "hermes-db121353fc0292ba");
+        assert_eq!(adopt_oidc_slug(GATEWAY, &[]), "hermes-db121");
+        assert_eq!(
+            adopt_oidc_slug(GATEWAY, &["hermes-db121353fc0292ba"]),
+            "hermes-db121353fc0292ba"
+        );
+        assert_eq!(
+            adopt_oidc_slug(GATEWAY, &["hermes-db121", "hermes-db121353fc0292ba"]),
+            "hermes-db121"
+        );
+        let foreign = occupancy_from_slugs(["hermes-66e4f", "hermes-db121353fc0292ba"], &[]);
+        assert_eq!(foreign.get("66e4f").unwrap(), "authentik:hermes-66e4f");
+        assert_eq!(
+            foreign.get("db121").unwrap(),
+            "authentik:hermes-db121353fc0292ba"
+        );
+        assert!(
+            occupancy_from_slugs(["hermes-db121353fc0292ba"], &["hermes-db121353fc0292ba"])
+                .is_empty()
+        );
         assert_eq!(space_ingress_host(GATEWAY), "db121.hermes.dataknife.net");
         assert_eq!(
             space_public_url(GATEWAY),
