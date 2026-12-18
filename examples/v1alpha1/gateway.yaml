@@ -1,5 +1,5 @@
 # Conceptual example — CRDs not installed until M1.
-# Display name Friday. Backend Authentik slug is hermes-<hash>, not friday.
+# applicationName is the user-facing label. Backend slug is hermes-<hash>.
 ---
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: Agent

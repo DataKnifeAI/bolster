@@ -39,8 +39,8 @@ pub struct AgentAuthSpec {
     /// Authentik application slug. Default: `hermes-<hash>` of cluster/ns/name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_slug: Option<String>,
-    /// Authentik / Desktop display name (e.g. Friday). Default: Agent name.
-    /// Never used as the backend slug.
+    /// Human display name (Desktop label / Authentik application name).
+    /// Default: Agent name. Never used as the backend slug.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_name: Option<String>,
 }
@@ -143,7 +143,7 @@ impl AgentAuthSpec {
 }
 
 /// Backend Authentik slug: `hermes-<sha256(cluster/namespace/name)[:16 hex]>`.
-/// Display names (Friday) are not part of this key.
+/// Display names are not part of this key.
 pub fn oidc_backend_slug(agent: AgentRef<'_>) -> String {
     use sha2::{Digest, Sha256};
     let key = format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name);
@@ -199,7 +199,7 @@ fn normalize_https_origin(raw: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    const FRIDAY: AgentRef<'static> = AgentRef {
+    const GATEWAY: AgentRef<'static> = AgentRef {
         cluster: "nprd-apps",
         namespace: "hermes",
         name: "gateway",
@@ -209,7 +209,7 @@ mod tests {
     fn session_token_skips_authentik() {
         let spec = AgentAuthSpec::default();
         assert_eq!(spec.mode, AgentAuthMode::SessionToken);
-        assert_eq!(spec.desired_oidc(FRIDAY).unwrap(), None);
+        assert_eq!(spec.desired_oidc(GATEWAY).unwrap(), None);
     }
 
     #[test]
@@ -221,7 +221,7 @@ mod tests {
             application_name: Some("Friday".into()),
             ..AgentAuthSpec::default()
         };
-        let d = spec.desired_oidc(FRIDAY).unwrap().unwrap();
+        let d = spec.desired_oidc(GATEWAY).unwrap().unwrap();
         assert_eq!(d.application_slug, "hermes-db121353fc0292ba");
         assert_eq!(d.application_name, "Friday");
         assert_eq!(d.client_id, "hermes-db121353fc0292ba-webapp");
@@ -232,13 +232,13 @@ mod tests {
 
     #[test]
     fn oidc_backend_slug_is_stable_and_unique() {
-        assert_eq!(oidc_backend_slug(FRIDAY), "hermes-db121353fc0292ba");
+        assert_eq!(oidc_backend_slug(GATEWAY), "hermes-db121353fc0292ba");
         let other = AgentRef {
             cluster: "nprd-apps",
             namespace: "hermes",
             name: "other",
         };
-        assert_ne!(oidc_backend_slug(FRIDAY), oidc_backend_slug(other));
+        assert_ne!(oidc_backend_slug(GATEWAY), oidc_backend_slug(other));
     }
 
     #[test]
@@ -251,7 +251,7 @@ mod tests {
             application_slug: Some("hermes".into()),
             application_name: Some("Friday".into()),
         };
-        let d = spec.desired_oidc(FRIDAY).unwrap().unwrap();
+        let d = spec.desired_oidc(GATEWAY).unwrap().unwrap();
         assert_eq!(d.application_slug, "hermes");
         assert_eq!(d.application_name, "Friday");
         assert_eq!(d.client_id, "hermes-webapp");
@@ -267,23 +267,23 @@ mod tests {
             ..AgentAuthSpec::default()
         };
         assert_eq!(
-            spec.desired_oidc(FRIDAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY).unwrap_err(),
             AuthSpecError::MissingPublicUrl
         );
         spec.public_url = Some("http://hermes.dataknife.net".into());
         assert!(matches!(
-            spec.desired_oidc(FRIDAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY).unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net/auth".into());
         assert!(matches!(
-            spec.desired_oidc(FRIDAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY).unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net".into());
         spec.allowed_users.clear();
         assert_eq!(
-            spec.desired_oidc(FRIDAY).unwrap_err(),
+            spec.desired_oidc(GATEWAY).unwrap_err(),
             AuthSpecError::MissingUsers
         );
     }

@@ -1,7 +1,7 @@
 //! Idempotent Authentik OAuth2 application for one Hermes instance.
 //!
 //! Public PKCE client, `authorization_code` + `refresh_token` grants (empty
-//! `grant_types` is the Friday "malformed request" footgun), strict callback,
+//! `grant_types` is the "malformed request" footgun), strict callback,
 //! user bindings. Does not create Authentik users. Never logs tokens or
 //! `client_secret`.
 
@@ -619,7 +619,7 @@ mod tests {
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const FRIDAY: AgentRef<'static> = AgentRef {
+    const GATEWAY: AgentRef<'static> = AgentRef {
         cluster: "nprd-apps",
         namespace: "hermes",
         name: "gateway",
@@ -633,7 +633,7 @@ mod tests {
             application_name: Some("Friday".into()),
             ..AgentAuthSpec::default()
         }
-        .desired_oidc(FRIDAY)
+        .desired_oidc(GATEWAY)
         .unwrap()
         .unwrap()
     }

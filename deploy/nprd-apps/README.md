@@ -141,7 +141,7 @@ tar -C "$HOME/.hermes/skills" --exclude='.env' --exclude='auth.json' \
     tar -C /opt/data/skills -xzf -
 ```
 
-Sayagaki MCP on Friday is **stdio + a token minted at `/admin`**, not HTTP
+Sayagaki MCP on this gateway is **stdio + a token minted at `/admin`**, not HTTP
 `/mcp`. Do not copy the laptop MCP token onto `hermes-gateway-env`. Freya
 `https://freya.dataknife.net/mcp` is 401 without studio auth — leave it off
 the ConfigMap until that auth exists. GitHub: `gh` is on the PVC PATH; run
