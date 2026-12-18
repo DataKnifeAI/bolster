@@ -286,6 +286,10 @@ fn director_service(namespace: &str) -> Value {
 }
 
 fn director_ingress(namespace: &str) -> Value {
+    // One-label host. Same TLS contract as gateway apex in
+    // deploy/nprd-apps/ingress.yaml: omit secretName so Traefik uses its
+    // default store (wildcard-dataknife-net-tls / *.dataknife.net). Nested
+    // *.hermes.dataknife.net does not cover this host.
     json!({
         "apiVersion": "networking.k8s.io/v1",
         "kind": "Ingress",
@@ -295,6 +299,9 @@ fn director_ingress(namespace: &str) -> Value {
             "labels": {
                 "app.kubernetes.io/name": "bolster-operator",
                 "app.kubernetes.io/part-of": "bolster",
+            },
+            "annotations": {
+                "bolster.dataknife.ai/tls": "traefik-default-wildcard",
             }
         },
         "spec": {
@@ -357,6 +364,18 @@ mod tests {
         let ing = director_ingress("hermes");
         assert_eq!(ing["spec"]["tls"][0]["hosts"][0], DIRECTOR_PUBLIC_HOST);
         assert!(ing["spec"]["tls"][0].get("secretName").is_none());
+        let gateway = include_str!("../../../deploy/nprd-apps/ingress.yaml");
+        assert!(gateway.contains("Apex uses Traefik default wildcard"));
+        assert!(gateway.contains("wildcard-dataknife-net-tls"));
+        let apex_tls = gateway
+            .split("secretName:")
+            .next()
+            .expect("nested secret is after apex");
+        assert!(apex_tls.contains("hermes.dataknife.net"));
+        assert_eq!(
+            ing["metadata"]["annotations"]["bolster.dataknife.ai/tls"],
+            "traefik-default-wildcard"
+        );
         assert_eq!(ing["spec"]["rules"][0]["host"], "bolster.dataknife.net");
         assert_eq!(
             ing["spec"]["rules"][0]["http"]["paths"][0]["backend"]["service"]["name"],

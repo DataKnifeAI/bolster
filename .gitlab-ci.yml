@@ -143,6 +143,7 @@ deploy-gateway:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
     KUBECONFIG: /tmp/kubeconfig
+    OPERATOR_IMAGE: bolster-operator
   before_script:
     - |
       set -euo pipefail
@@ -178,7 +179,7 @@ deploy-gateway:
       echo "Applying deploy/nprd-apps (gateway + operator)"
       kubectl --context "$CONTEXT" apply -k deploy/nprd-apps
       SHA_TAG="${CI_COMMIT_SHORT_SHA:-$CI_PIPELINE_ID}"
-      DEST="${HARBOR_REGISTRY:-harbor.dataknife.net}/${HARBOR_PROJECT:-library}/$OPERATOR_IMAGE:$SHA_TAG"
+      DEST="${HARBOR_REGISTRY:-harbor.dataknife.net}/${HARBOR_PROJECT:-library}/${OPERATOR_IMAGE:-bolster-operator}:$SHA_TAG"
       echo "Pinning operator image $DEST"
       kubectl --context "$CONTEXT" -n hermes set image deployment/bolster-operator operator="$DEST"
       # hermes-deploy cannot get secrets. hermes-gateway-env is out of band.
