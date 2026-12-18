@@ -8,11 +8,16 @@ use serde::{Deserialize, Serialize};
 
 mod auth;
 mod director;
+mod tls;
 pub use auth::{
     adopt_oidc_slug, claim_space_hash, occupancy_from_agents, occupancy_from_slugs,
     oidc_backend_slug, oidc_backend_slug_legacy, space_hash, space_ingress_host, space_public_url,
     AgentAuthMode, AgentAuthSpec, AgentRef, AuthSpecError, OidcDesired, SpaceHashError,
     SPACE_HASH_HEX_LEN, SPACE_INGRESS_WILDCARD,
+};
+pub use tls::{
+    space_ingress_tls_secret, wildcard_tls, WildcardTls, TLS_CERTIFICATE_NAME, TLS_CLUSTER_ISSUER,
+    TLS_SECRET_NAME,
 };
 
 pub const API_GROUP: &str = "bolster.dataknife.ai";
