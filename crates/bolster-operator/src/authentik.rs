@@ -8,7 +8,10 @@
 use std::env;
 use std::time::Duration;
 
-use bolster_crd::{adopt_oidc_slug, occupancy_from_slugs, AgentAuthMode, AgentRef, OidcDesired};
+use bolster_crd::{
+    adopt_oidc_slug, occupancy_from_slugs, oidc_backend_slug, oidc_backend_slug_legacy,
+    AgentAuthMode, AgentRef, OidcDesired,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -319,14 +322,24 @@ impl Client {
     }
 
     async fn list_application_slugs(&self) -> Result<Vec<String>, Error> {
-        let list: List<Application> = self
-            .json(
-                reqwest::Method::GET,
-                "/api/v3/core/applications/?page_size=100",
-                None,
-            )
-            .await?;
-        Ok(list.results.into_iter().map(|a| a.slug).collect())
+        let mut slugs = Vec::new();
+        let mut page = 1u32;
+        loop {
+            let list: List<Application> = self
+                .json(
+                    reqwest::Method::GET,
+                    &format!("/api/v3/core/applications/?page_size=100&page={page}"),
+                    None,
+                )
+                .await?;
+            let n = list.results.len();
+            slugs.extend(list.results.into_iter().map(|a| a.slug));
+            if n < 100 || page >= 50 {
+                break;
+            }
+            page += 1;
+        }
+        Ok(slugs)
     }
 
     async fn find_application(&self, slug: &str) -> Result<Option<Application>, Error> {
@@ -597,11 +610,12 @@ pub async fn run_ensure() -> Result<Option<Ensured>, Error> {
             spec.client_id = Some(format!("{chosen}-webapp"));
         }
     }
-    let taken = occupancy_from_slugs(&slugs, &[chosen.as_str()]);
-    let Some(desired) = spec.desired_oidc(agent, &taken)? else {
-        tracing::info!("auth.mode=session-token; skipping Authentik");
-        return Ok(None);
-    };
+    let five = oidc_backend_slug(agent);
+    let sixteen = oidc_backend_slug_legacy(agent);
+    let taken = occupancy_from_slugs(&slugs, &[chosen.as_str(), five.as_str(), sixteen.as_str()]);
+    let desired = spec
+        .desired_oidc(agent, &taken)?
+        .expect("oidc mode always yields a desired client");
     let ensured = client.ensure(&desired).await?;
     let oauth = ensured.dashboard_oauth(&authentik_url);
     tracing::info!(
