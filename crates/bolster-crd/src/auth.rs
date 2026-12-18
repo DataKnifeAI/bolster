@@ -39,8 +39,8 @@ pub struct AgentAuthSpec {
     /// Authentik application slug. Default: `hermes-<hash>` of cluster/ns/name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_slug: Option<String>,
-    /// Human display name (Desktop label / Authentik application name).
-    /// Default: Agent name. Never used as the backend slug.
+    /// Authentik application name. Default: Agent `metadata.name`.
+    /// Desktop connection labels are not this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_name: Option<String>,
 }
@@ -213,20 +213,18 @@ mod tests {
     }
 
     #[test]
-    fn oidc_defaults_to_hermes_hash_not_display_name() {
+    fn oidc_defaults_to_hermes_hash_not_agent_name() {
         let spec = AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net/".into()),
             allowed_users: vec!["lee".into()],
-            application_name: Some("Friday".into()),
             ..AgentAuthSpec::default()
         };
         let d = spec.desired_oidc(GATEWAY).unwrap().unwrap();
         assert_eq!(d.application_slug, "hermes-db121353fc0292ba");
-        assert_eq!(d.application_name, "Friday");
+        assert_eq!(d.application_name, "gateway");
         assert_eq!(d.client_id, "hermes-db121353fc0292ba-webapp");
         assert_eq!(d.redirect_uri, "https://hermes.dataknife.net/auth/callback");
-        assert_ne!(d.application_slug, "friday");
         assert_ne!(d.application_slug, "gateway");
     }
 
@@ -249,11 +247,11 @@ mod tests {
             allowed_users: vec![" lee ".into()],
             client_id: Some("hermes-webapp".into()),
             application_slug: Some("hermes".into()),
-            application_name: Some("Friday".into()),
+            ..AgentAuthSpec::default()
         };
         let d = spec.desired_oidc(GATEWAY).unwrap().unwrap();
         assert_eq!(d.application_slug, "hermes");
-        assert_eq!(d.application_name, "Friday");
+        assert_eq!(d.application_name, "gateway");
         assert_eq!(d.client_id, "hermes-webapp");
         assert_eq!(d.allowed_users, vec!["lee"]);
     }
@@ -294,13 +292,12 @@ mod tests {
             r#"{
                 "mode": "oidc",
                 "publicUrl": "https://hermes.dataknife.net",
-                "allowedUsers": ["lee"],
-                "applicationName": "Friday"
+                "allowedUsers": ["lee"]
             }"#,
         )
         .unwrap();
         assert_eq!(spec.mode, AgentAuthMode::Oidc);
-        assert_eq!(spec.application_name.as_deref(), Some("Friday"));
+        assert!(spec.application_name.is_none());
         assert!(spec.application_slug.is_none());
     }
 }

@@ -630,7 +630,6 @@ mod tests {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net".into()),
             allowed_users: vec!["lee".into()],
-            application_name: Some("Friday".into()),
             ..AgentAuthSpec::default()
         }
         .desired_oidc(GATEWAY)
@@ -745,13 +744,13 @@ mod tests {
             .and(path("/api/v3/core/applications/"))
             .and(body_partial_json(json!({
                 "slug": "hermes-db121353fc0292ba",
-                "name": "Friday",
+                "name": "gateway",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Friday",
+                "name": "gateway",
                 "slug": "hermes-db121353fc0292ba",
                 "provider": 7,
                 "policy_engine_mode": "any"
@@ -803,7 +802,7 @@ mod tests {
             .and(path("/api/v3/core/applications/hermes-db121353fc0292ba/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Friday",
+                "name": "gateway",
                 "slug": "hermes-db121353fc0292ba",
                 "provider": 7,
                 "policy_engine_mode": "any"
@@ -894,7 +893,7 @@ mod tests {
             .and(path("/api/v3/core/applications/hermes-db121353fc0292ba/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Friday",
+                "name": "gateway",
                 "slug": "hermes-db121353fc0292ba",
                 "provider": 7,
                 "policy_engine_mode": "any"

@@ -1,5 +1,5 @@
 # Conceptual example — CRDs not installed until M1.
-# applicationName is the user-facing label. Backend slug is hermes-<hash>.
+# Desktop connection labels are not this object. Backend slug is hermes-<hash>.
 ---
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: Agent
@@ -13,6 +13,5 @@ spec:
     mode: oidc
     publicUrl: https://hermes.dataknife.net
     allowedUsers: [lee]
-    applicationName: Friday
     # slug/clientId omitted: hermes-<sha256(cluster/ns/name)[:16 hex]>
     # nprd-apps/hermes/gateway → hermes-db121353fc0292ba / hermes-db121353fc0292ba-webapp

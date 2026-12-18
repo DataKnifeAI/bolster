@@ -149,7 +149,6 @@ spec:
     mode: oidc
     publicUrl: https://hermes.dataknife.net
     allowedUsers: [lee]
-    applicationName: Friday   # display only (Desktop / Authentik name)
     # applicationSlug default: hermes-<sha256(cluster/ns/name)[:16 hex]>
     # clientId default: {slug}-webapp
 ```

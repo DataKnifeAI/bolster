@@ -9,7 +9,7 @@ Hand-rolled objects that **M3 will reconcile**. No `HermesAgent`, no Hermeum cha
 | Image | `nousresearch/hermes-agent:v1.0.4` |
 | Command | image entrypoint + `args: [gateway, run]` |
 | Data | PVC `/opt/data` on `truenas-csi-nfs` |
-| Instance | **Friday** (Desktop Remote label; URL unchanged) |
+| Desktop | Label **Friday** in Hermes Desktop (not Authentik) |
 | Webapp | Service `gateway:9120` → Traefik `https://hermes.dataknife.net` |
 | CI | GitHub `main` → [GitLab bolster](https://gitlab.com/dk-raas/dkai/agents/bolster) → apply this overlay |
 
@@ -97,7 +97,6 @@ export AUTHENTIK_TOKEN  # from the environment / a local file you already have
 export BOLSTER_CLUSTER=nprd-apps
 export BOLSTER_NAMESPACE=hermes
 export BOLSTER_AGENT_NAME=gateway
-export BOLSTER_OIDC_APP_NAME=Friday
 export BOLSTER_OIDC_PUBLIC_URL=https://hermes.dataknife.net
 export BOLSTER_OIDC_USERS=lee
 cargo run -p bolster-operator -- authentik-ensure
@@ -106,7 +105,7 @@ cargo run -p bolster-operator -- authentik-ensure
 That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
 `https://hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
-Display name is **Friday**. Backend slug is `hermes-<hash>` of
+Authentik application name defaults to the Agent name (`gateway`). Backend slug is `hermes-<hash>` of
 `cluster/namespace/name` (`nprd-apps/hermes/gateway` → `hermes-db121353fc0292ba`,
 client `hermes-db121353fc0292ba-webapp`). Slice 0 ConfigMap still uses the hand-rolled
 `hermes-webapp` until M3 cutover. Set `BOLSTER_OIDC_APP_SLUG` /
