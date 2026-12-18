@@ -142,13 +142,13 @@ impl AgentAuthSpec {
     }
 }
 
-/// Backend Authentik slug: `hermes-<sha256(cluster/namespace/name)[:8]>`.
+/// Backend Authentik slug: `hermes-<sha256(cluster/namespace/name)[:16 hex]>`.
 /// Display names (Friday) are not part of this key.
 pub fn oidc_backend_slug(agent: AgentRef<'_>) -> String {
     use sha2::{Digest, Sha256};
     let key = format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name);
     let digest = Sha256::digest(key.as_bytes());
-    format!("hermes-{}", hex_lower(&digest[..4]))
+    format!("hermes-{}", hex_lower(&digest[..8]))
 }
 
 fn hex_lower(bytes: &[u8]) -> String {
@@ -222,9 +222,9 @@ mod tests {
             ..AgentAuthSpec::default()
         };
         let d = spec.desired_oidc(FRIDAY).unwrap().unwrap();
-        assert_eq!(d.application_slug, "hermes-db121353");
+        assert_eq!(d.application_slug, "hermes-db121353fc0292ba");
         assert_eq!(d.application_name, "Friday");
-        assert_eq!(d.client_id, "hermes-db121353-webapp");
+        assert_eq!(d.client_id, "hermes-db121353fc0292ba-webapp");
         assert_eq!(d.redirect_uri, "https://hermes.dataknife.net/auth/callback");
         assert_ne!(d.application_slug, "friday");
         assert_ne!(d.application_slug, "gateway");
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn oidc_backend_slug_is_stable_and_unique() {
-        assert_eq!(oidc_backend_slug(FRIDAY), "hermes-db121353");
+        assert_eq!(oidc_backend_slug(FRIDAY), "hermes-db121353fc0292ba");
         let other = AgentRef {
             cluster: "nprd-apps",
             namespace: "hermes",

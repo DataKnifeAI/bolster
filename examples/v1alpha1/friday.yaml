@@ -14,5 +14,5 @@ spec:
     publicUrl: https://hermes.dataknife.net
     allowedUsers: [lee]
     applicationName: Friday
-    # slug/clientId omitted: hermes-<sha256(cluster/ns/name)[:8]>
-    # nprd-apps/hermes/gateway → hermes-db121353 / hermes-db121353-webapp
+    # slug/clientId omitted: hermes-<sha256(cluster/ns/name)[:16 hex]>
+    # nprd-apps/hermes/gateway → hermes-db121353fc0292ba / hermes-db121353fc0292ba-webapp
