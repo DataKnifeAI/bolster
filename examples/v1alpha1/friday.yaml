@@ -1,10 +1,10 @@
 # Conceptual example — CRDs not installed until M1.
-# Bosun: one Agent, optional Authentik application (public PKCE).
+# Friday: one Agent, optional Authentik application (public PKCE).
 ---
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: Agent
 metadata:
-  name: bosun
+  name: friday
 spec:
   classRef: hermes-gateway-cursor
   suspend: false
@@ -14,4 +14,4 @@ spec:
     allowedUsers: [lee]
     clientId: hermes-webapp
     applicationSlug: hermes
-    applicationName: Bosun
+    applicationName: Friday

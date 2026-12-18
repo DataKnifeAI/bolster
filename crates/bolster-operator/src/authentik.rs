@@ -1,7 +1,7 @@
 //! Idempotent Authentik OAuth2 application for one Hermes instance.
 //!
 //! Public PKCE client, `authorization_code` + `refresh_token` grants (empty
-//! `grant_types` is the Bosun "malformed request" footgun), strict callback,
+//! `grant_types` is the Friday "malformed request" footgun), strict callback,
 //! user bindings. Does not create Authentik users. Never logs tokens or
 //! `client_secret`.
 
@@ -606,7 +606,7 @@ mod tests {
             allowed_users: vec!["lee".into()],
             client_id: Some("hermes-webapp".into()),
             application_slug: Some("hermes".into()),
-            application_name: Some("Bosun".into()),
+            application_name: Some("Friday".into()),
         }
         .desired_oidc("gateway")
         .unwrap()
@@ -704,13 +704,13 @@ mod tests {
             .and(path("/api/v3/core/applications/"))
             .and(body_partial_json(json!({
                 "slug": "hermes",
-                "name": "Bosun",
+                "name": "Friday",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Bosun",
+                "name": "Friday",
                 "slug": "hermes",
                 "provider": 7,
                 "policy_engine_mode": "any"
@@ -762,7 +762,7 @@ mod tests {
             .and(path("/api/v3/core/applications/hermes/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Bosun",
+                "name": "Friday",
                 "slug": "hermes",
                 "provider": 7,
                 "policy_engine_mode": "any"
@@ -853,7 +853,7 @@ mod tests {
             .and(path("/api/v3/core/applications/hermes/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Bosun",
+                "name": "Friday",
                 "slug": "hermes",
                 "provider": 7,
                 "policy_engine_mode": "any"

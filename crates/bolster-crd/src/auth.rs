@@ -174,7 +174,7 @@ mod tests {
     fn session_token_skips_authentik() {
         let spec = AgentAuthSpec::default();
         assert_eq!(spec.mode, AgentAuthMode::SessionToken);
-        assert_eq!(spec.desired_oidc("bosun").unwrap(), None);
+        assert_eq!(spec.desired_oidc("friday").unwrap(), None);
     }
 
     #[test]
@@ -185,27 +185,27 @@ mod tests {
             allowed_users: vec!["lee".into()],
             ..AgentAuthSpec::default()
         };
-        let d = spec.desired_oidc("bosun").unwrap().unwrap();
-        assert_eq!(d.application_slug, "bosun");
-        assert_eq!(d.application_name, "bosun");
-        assert_eq!(d.client_id, "bosun-webapp");
+        let d = spec.desired_oidc("friday").unwrap().unwrap();
+        assert_eq!(d.application_slug, "friday");
+        assert_eq!(d.application_name, "friday");
+        assert_eq!(d.client_id, "friday-webapp");
         assert_eq!(d.redirect_uri, "https://hermes.dataknife.net/auth/callback");
         assert_eq!(d.allowed_users, vec!["lee"]);
     }
 
     #[test]
-    fn oidc_bosun_overrides_match_live_client() {
+    fn oidc_friday_overrides_match_live_client() {
         let spec = AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net".into()),
             allowed_users: vec![" lee ".into()],
             client_id: Some("hermes-webapp".into()),
             application_slug: Some("hermes".into()),
-            application_name: Some("Bosun".into()),
+            application_name: Some("Friday".into()),
         };
         let d = spec.desired_oidc("gateway").unwrap().unwrap();
         assert_eq!(d.application_slug, "hermes");
-        assert_eq!(d.application_name, "Bosun");
+        assert_eq!(d.application_name, "Friday");
         assert_eq!(d.client_id, "hermes-webapp");
         assert_eq!(d.allowed_users, vec!["lee"]);
     }
@@ -219,23 +219,23 @@ mod tests {
             ..AgentAuthSpec::default()
         };
         assert_eq!(
-            spec.desired_oidc("bosun").unwrap_err(),
+            spec.desired_oidc("friday").unwrap_err(),
             AuthSpecError::MissingPublicUrl
         );
         spec.public_url = Some("http://hermes.dataknife.net".into());
         assert!(matches!(
-            spec.desired_oidc("bosun").unwrap_err(),
+            spec.desired_oidc("friday").unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net/auth".into());
         assert!(matches!(
-            spec.desired_oidc("bosun").unwrap_err(),
+            spec.desired_oidc("friday").unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net".into());
         spec.allowed_users.clear();
         assert_eq!(
-            spec.desired_oidc("bosun").unwrap_err(),
+            spec.desired_oidc("friday").unwrap_err(),
             AuthSpecError::MissingUsers
         );
     }
@@ -249,7 +249,7 @@ mod tests {
                 "allowedUsers": ["lee"],
                 "clientId": "hermes-webapp",
                 "applicationSlug": "hermes",
-                "applicationName": "Bosun"
+                "applicationName": "Friday"
             }"#,
         )
         .unwrap();
