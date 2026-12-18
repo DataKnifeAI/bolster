@@ -69,6 +69,10 @@ DependencyBundle  SandboxProfile  RuntimeAdapter
 - Per durable agent: StatefulSet (`nousresearch/hermes-agent`, `gateway run`),
   PVC `/opt/data`, Service (Webapp 9120), Ingress/HTTPRoute, ServiceAccount,
   NetworkPolicy, Secret refs
+- Optional Webapp OIDC: `Agent.spec.auth.mode: oidc` → one Authentik public
+  PKCE application per Agent (not a shared login across gateways). Default
+  `session-token` skips Authentik. One remaining human piece: Authentik API
+  token for the operator, plus users that already exist on the IdP.
 - Per task: assign to a warm gateway **or** ephemeral Job/Pod from the same class
 - Optional: director Service for Inferge / non-GitOps task submit
 - GitOps: `deploy/` in this repo. GitHub `main` mirrors to

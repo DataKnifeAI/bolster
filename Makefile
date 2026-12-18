@@ -46,6 +46,10 @@ ci: vet test ## Local quality gate (matches CI jobs)
 run: ## Run operator stub locally
 	$(CARGO) run -p bolster-operator
 
+.PHONY: authentik-ensure
+authentik-ensure: ## Ensure Authentik OIDC from env (token is AUTHENTIK_TOKEN, not argv)
+	$(CARGO) run -p bolster-operator -- authentik-ensure
+
 .PHONY: clean
 clean: ## Remove target/
 	$(CARGO) clean
