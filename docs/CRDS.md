@@ -149,8 +149,9 @@ spec:
     mode: oidc
     publicUrl: https://hermes.dataknife.net
     allowedUsers: [lee]
-    # applicationSlug default: hermes-<sha256(cluster/ns/name)[:16 hex]>
+    # applicationSlug default: hermes-<sha256(cluster/ns/name)[:5 hex]>
     # clientId default: {slug}-webapp
+    # Ingress host (cutover): <hash>.hermes.dataknife.net
 ```
 
 `session-token` skips Authentik. `oidc` requires `https` `publicUrl` and at
