@@ -69,7 +69,9 @@ Put a kubeconfig for that SA (context name `nprd-apps`, server
 `NPRD_APPS_KUBECONFIG`. Token comes from Secret `hermes-deploy-token`
 (type `kubernetes.io/service-account-token`; the 1.24+ Token controller
 fills it). Do not reuse `sayagaki-ci/sayagaki-deploy`. The Role cannot
-get or create `hermes-gateway-env`.
+get or create `hermes-gateway-env`. GitLab `deploy-gateway` must not
+`kubectl get secret` — Forbidden looks like a missing secret and fails
+the job after a successful apply. Rollout status is the gate.
 
 Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
