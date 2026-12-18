@@ -1,8 +1,9 @@
-# Minimal operator image (M0 stub). Expand when kube-rs reconcile lands.
-FROM rust:1.87-bookworm AS builder
+# Operator image. Serves director HTTP; kube SSA owns Service/Ingress.
+FROM rust:1.89-bookworm AS builder
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
+COPY web ./web
 RUN cargo build --release -p bolster-operator
 
 FROM gcr.io/distroless/cc-debian12:nonroot

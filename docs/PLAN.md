@@ -70,12 +70,13 @@ Prove the **same objects** the operator will later reconcile. No Hermeum chart.
 
 ### Director chrome
 
-Approved UI in [`web/director.html`](../web/director.html). HTTP and certs next.
+Approved UI in [`web/director.html`](../web/director.html). Operator serves it.
 
 - [x] Spaces / Models / Audit / Fleet chrome, Authentik Sign in / Log out
 - [x] Identity: 5-hex hash, slug `hermes-<hash>`, host `<hash>.hermes.dataknife.net`
 - [x] Operator Certificate `*.hermes.dataknife.net` (Let's Encrypt DNS-01)
-- [ ] Director Service + Authentik app (group-gated)
+- [x] Director HTTP at `https://bolster.dataknife.net` (operator-owned Ingress)
+- [ ] Director Authentik app (group-gated)
 - [ ] Request space creates `Agent` and binds this SSO user
 
 ### Slice 1 — Inferge on the gateway

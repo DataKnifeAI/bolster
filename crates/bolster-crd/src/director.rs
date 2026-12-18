@@ -1,10 +1,35 @@
-//! Director chrome contract.
+//! Director chrome + public host contract.
 //!
-//! `web/director.html` is the approved UI. HTTP serving is a later wave.
+//! The operator serves [`web/director.html`](../../../web/director.html) at
+//! [`DIRECTOR_PUBLIC_HOST`] and owns the Service / Ingress for that host.
+
+/// Public director URL host. One label — Traefik default `*.dataknife.net`.
+pub const DIRECTOR_PUBLIC_HOST: &str = "bolster.dataknife.net";
+
+pub const DIRECTOR_SERVICE_NAME: &str = "director";
+
+/// Container listen port (operator HTTP).
+pub const DIRECTOR_HTTP_PORT: i32 = 8080;
+
+/// Service port Traefik targets.
+pub const DIRECTOR_SERVICE_PORT: i32 = 80;
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     const HTML: &str = include_str!("../../../web/director.html");
+    const OPERATOR: &str = include_str!("../../../deploy/nprd-apps/operator.yaml");
+
+    #[test]
+    fn public_host_is_bolster_apex() {
+        assert_eq!(DIRECTOR_PUBLIC_HOST, "bolster.dataknife.net");
+        assert!(!DIRECTOR_PUBLIC_HOST.contains("friday"));
+        assert!(!DIRECTOR_PUBLIC_HOST.contains("hermes.dataknife.net"));
+        assert!(OPERATOR.contains("name: bolster-operator"));
+        assert!(OPERATOR.contains("serviceAccountName: bolster-operator"));
+        assert!(!OPERATOR.to_ascii_lowercase().contains("friday"));
+    }
 
     #[test]
     fn chrome_is_self_contained_director() {
@@ -14,6 +39,7 @@ mod tests {
         assert!(HTML.contains("function logout()"));
         assert!(HTML.contains("function signin()"));
         assert!(HTML.contains("Authentik"));
+        assert!(HTML.contains("fetch(\"/api/spaces\")"));
     }
 
     #[test]

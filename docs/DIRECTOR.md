@@ -3,10 +3,11 @@
 Self-service chrome for Hermes spaces. GitOps once (`AgentClass` +
 `AgentFleet`). Users never add overlay YAML.
 
-Approved UI: [`web/director.html`](../web/director.html) (demo data, local
-session). Director HTTP is later. Nested Ingress host and the DNS-01
-Certificate live in `deploy/nprd-apps/` (`certificate.yaml`, extra Ingress
-host). Do not serve the HTML on a live host until the director API exists.
+Approved UI: [`web/director.html`](../web/director.html). The **operator**
+serves it at **https://bolster.dataknife.net** and SSA-applies Service
+`director` + Ingress (Traefik default `*.dataknife.net`, no secretName).
+GitOps only installs `Deployment/bolster-operator`. Spaces list hits live
+StatefulSets. Request space and start/stop are 501 until director SSO.
 
 ## Identity
 

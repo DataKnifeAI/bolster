@@ -331,6 +331,21 @@ let spaces = [
   }),
 ];
 spaces.forEach(s => { s.yaml = yamlFor(s); });
+function hydrate(s) {
+  const x = blankSpace(s);
+  x.yaml = x.yaml || yamlFor(x);
+  return x;
+}
+async function loadSpaces() {
+  try {
+    const r = await fetch("/api/spaces");
+    if (!r.ok) throw new Error(r.status);
+    const data = await r.json();
+    if (!Array.isArray(data) || !data.length) throw new Error("empty");
+    spaces = data.map(hydrate);
+    if (!spaces.some(s => s.name === selected)) selected = spaces[0].name;
+  } catch (e) { /* file:// or demo fallback */ }
+}
 let selected = "gateway";
 let auditFilter = "all";
 let auditPick = "gateway";
@@ -395,8 +410,13 @@ function copy(text) {
 function toggle(name) {
   const s = spaces.find(x => x.name === name);
   if (!s || !s.owner) return;
-  s.phase = s.phase === "running" ? "stopped" : "running";
-  toast(s.name + " " + s.phase); render();
+  fetch("/api/spaces/" + encodeURIComponent(name) + "/toggle", { method: "POST" })
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(data => { if (Array.isArray(data)) spaces = data.map(hydrate); toast(name + " updated"); render(); })
+    .catch(() => {
+      s.phase = s.phase === "running" ? "stopped" : "running";
+      toast(s.name + " " + s.phase); render();
+    });
 }
 function nextHash() {
   for (let i = 0; i < 16; i++) {
@@ -406,6 +426,21 @@ function nextHash() {
   throw new Error("space hash collision");
 }
 function requestSpace() {
+  fetch("/api/spaces", { method: "POST" }).then(async r => {
+    if (r.status === 501) {
+      toast("request space waits on Agent reconcile");
+      return;
+    }
+    if (r.ok) {
+      const data = await r.json();
+      if (Array.isArray(data)) spaces = data.map(hydrate);
+      showTab("spaces");
+      return;
+    }
+    throw new Error(r.status);
+  }).catch(() => requestSpaceDemo());
+}
+function requestSpaceDemo() {
   const warm = spaces.find(s => s.phase === "unclaimed");
   if (warm) {
     warm.owner = me; warm.phase = "running"; warm.last = "just now";
@@ -802,7 +837,7 @@ document.body.addEventListener("submit", (e) => {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOauth(); });
 const saved = localStorage.getItem("director-theme");
 if (saved === "dark" || saved === "light") setTheme(saved, false);
-render();
+loadSpaces().then(() => render());
 </script>
 </body>
 </html>

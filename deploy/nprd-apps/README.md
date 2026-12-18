@@ -54,8 +54,8 @@ kubectl --context nprd-apps apply -f deploy/nprd-apps/ci-rbac.yaml
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
 
-Re-apply `ci-rbac.yaml` when the Role grows (this wave: `certificates.cert-manager.io`).
-GitLab apply cannot grant itself those verbs.
+Re-apply `ci-rbac.yaml` when the Role grows (this wave: `deployments` plus
+SA `bolster-operator`). GitLab apply cannot grant itself those verbs.
 
 Nested TLS: overlay `certificate.yaml` is Let's Encrypt DNS-01
 `*.hermes.dataknife.net` via ClusterIssuer `letsencrypt-dns01` (already on
@@ -162,7 +162,7 @@ the ConfigMap until that auth exists. GitHub: `gh` is on the PVC PATH; run
 ConfigMap `browser.executable_path` is the image Chromium; `--no-sandbox` is
 required in this pod. `terminal.backend: local` — no docker.sock.
 
-The Bolster **operator** crate is still a stub (M3). This overlay **is** the
-runtime. Do not install Hermeum. GitLab `test` installs a pinned kubectl
-binary (Debian has no package) then `kustomize`s this overlay; `deploy-gateway`
-applies it on `main`. Until that job is green, apply by hand.
+The Bolster **operator** Deployment is in this overlay. It serves
+https://bolster.dataknife.net and SSA-applies director Service/Ingress.
+Do not install Hermeum. GitLab `test` kustomizes this overlay;
+`publish-operator` then `deploy-gateway` apply + pin the Harbor image.

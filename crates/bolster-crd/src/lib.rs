@@ -15,6 +15,9 @@ pub use auth::{
     AgentAuthMode, AgentAuthSpec, AgentRef, AuthSpecError, OidcDesired, SpaceHashError,
     SPACE_HASH_HEX_LEN, SPACE_INGRESS_WILDCARD,
 };
+pub use director::{
+    DIRECTOR_HTTP_PORT, DIRECTOR_PUBLIC_HOST, DIRECTOR_SERVICE_NAME, DIRECTOR_SERVICE_PORT,
+};
 pub use tls::{
     space_ingress_tls_secret, wildcard_tls, WildcardTls, TLS_CERTIFICATE_NAME, TLS_CLUSTER_ISSUER,
     TLS_SECRET_NAME,

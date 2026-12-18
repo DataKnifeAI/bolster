@@ -58,6 +58,7 @@ jobs:
           grep -q 'kind: StatefulSet' /tmp/bolster-nprd.yaml
           grep -q 'kind: Certificate' /tmp/bolster-nprd.yaml
           grep -q 'db121.hermes.dataknife.net' /tmp/bolster-nprd.yaml
+          grep -q 'name: bolster-operator' /tmp/bolster-nprd.yaml
           if grep -Eq 'kind:[[:space:]]*(HermesAgent|HelmChart)' /tmp/bolster-nprd.yaml; then
             echo "Slice 0 must not emit HermesAgent or HelmChart"
             exit 1
