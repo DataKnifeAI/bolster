@@ -7,7 +7,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod auth;
-pub use auth::{AgentAuthMode, AgentAuthSpec, AuthSpecError, OidcDesired};
+pub use auth::{
+    oidc_backend_slug, AgentAuthMode, AgentAuthSpec, AgentRef, AuthSpecError, OidcDesired,
+};
 
 pub const API_GROUP: &str = "bolster.dataknife.ai";
 pub const API_VERSION: &str = "v1alpha1";

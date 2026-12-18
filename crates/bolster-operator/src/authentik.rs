@@ -1,14 +1,14 @@
 //! Idempotent Authentik OAuth2 application for one Hermes instance.
 //!
 //! Public PKCE client, `authorization_code` + `refresh_token` grants (empty
-//! `grant_types` is the Bosun "malformed request" footgun), strict callback,
+//! `grant_types` is the "malformed request" footgun), strict callback,
 //! user bindings. Does not create Authentik users. Never logs tokens or
 //! `client_secret`.
 
 use std::env;
 use std::time::Duration;
 
-use bolster_crd::OidcDesired;
+use bolster_crd::{AgentRef, OidcDesired};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -547,8 +547,15 @@ fn urlencoding_lite(s: &str) -> String {
 /// `bolster-operator authentik-ensure` — env in, no secrets on argv.
 pub async fn run_ensure() -> Result<Option<Ensured>, Error> {
     let spec = env_auth_spec()?;
-    let name = env::var("BOLSTER_AGENT_NAME").unwrap_or_else(|_| "agent".into());
-    let Some(desired) = spec.desired_oidc(&name)? else {
+    let cluster = required_env("BOLSTER_CLUSTER")?;
+    let namespace = required_env("BOLSTER_NAMESPACE")?;
+    let name = required_env("BOLSTER_AGENT_NAME")?;
+    let agent = AgentRef {
+        cluster: &cluster,
+        namespace: &namespace,
+        name: &name,
+    };
+    let Some(desired) = spec.desired_oidc(agent)? else {
         tracing::info!("auth.mode=session-token; skipping Authentik");
         return Ok(None);
     };
@@ -567,6 +574,19 @@ pub async fn run_ensure() -> Result<Option<Ensured>, Error> {
         "Authentik OIDC client ensured"
     );
     Ok(Some(ensured))
+}
+
+fn required_env(key: &'static str) -> Result<String, Error> {
+    required_env_value(key, env::var(key).as_deref().unwrap_or(""))
+}
+
+fn required_env_value(key: &'static str, raw: &str) -> Result<String, Error> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        Err(Error::MissingEnv(key))
+    } else {
+        Ok(trimmed.to_string())
+    }
 }
 
 fn env_auth_spec() -> Result<bolster_crd::AgentAuthSpec, Error> {
@@ -594,23 +614,43 @@ fn env_auth_spec() -> Result<bolster_crd::AgentAuthSpec, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bolster_crd::{AgentAuthMode, AgentAuthSpec};
+    use bolster_crd::{AgentAuthMode, AgentAuthSpec, AgentRef};
     use serde_json::json;
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const GATEWAY: AgentRef<'static> = AgentRef {
+        cluster: "nprd-apps",
+        namespace: "hermes",
+        name: "gateway",
+    };
 
     fn desired() -> OidcDesired {
         AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net".into()),
             allowed_users: vec!["lee".into()],
-            client_id: Some("hermes-webapp".into()),
-            application_slug: Some("hermes".into()),
-            application_name: Some("Bosun".into()),
+            ..AgentAuthSpec::default()
         }
-        .desired_oidc("gateway")
+        .desired_oidc(GATEWAY)
         .unwrap()
         .unwrap()
+    }
+
+    #[test]
+    fn missing_identity_env_is_an_error() {
+        assert!(matches!(
+            super::required_env_value("BOLSTER_CLUSTER", ""),
+            Err(Error::MissingEnv("BOLSTER_CLUSTER"))
+        ));
+        assert!(matches!(
+            super::required_env_value("BOLSTER_CLUSTER", "   "),
+            Err(Error::MissingEnv("BOLSTER_CLUSTER"))
+        ));
+        assert_eq!(
+            super::required_env_value("BOLSTER_CLUSTER", " nprd-apps ").unwrap(),
+            "nprd-apps"
+        );
     }
 
     fn list(results: Value) -> ResponseTemplate {
@@ -668,7 +708,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v3/core/applications/hermes/"))
+            .and(path("/api/v3/core/applications/hermes-db121353fc0292ba/"))
             .respond_with(
                 ResponseTemplate::new(404).set_body_json(json!({ "detail": "not found" })),
             )
@@ -683,13 +723,13 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v3/providers/oauth2/"))
             .and(body_partial_json(json!({
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353fc0292ba-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"]
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353fc0292ba-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "redirect_uris": [{
@@ -703,15 +743,15 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v3/core/applications/"))
             .and(body_partial_json(json!({
-                "slug": "hermes",
-                "name": "Bosun",
+                "slug": "hermes-db121353fc0292ba",
+                "name": "gateway",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Bosun",
-                "slug": "hermes",
+                "name": "gateway",
+                "slug": "hermes-db121353fc0292ba",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
@@ -734,7 +774,7 @@ mod tests {
         assert_eq!(ensured.bound_users, vec!["lee"]);
         assert_eq!(
             ensured.dashboard_oauth("https://auth.dataknife.net").issuer,
-            "https://auth.dataknife.net/application/o/hermes/"
+            "https://auth.dataknife.net/application/o/hermes-db121353fc0292ba/"
         );
     }
 
@@ -747,7 +787,7 @@ mod tests {
             .and(path("/api/v3/providers/oauth2/"))
             .respond_with(list(json!([{
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353fc0292ba-webapp",
                 "client_type": "public",
                 "grant_types": [],
                 "redirect_uris": [{
@@ -759,11 +799,11 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v3/core/applications/hermes/"))
+            .and(path("/api/v3/core/applications/hermes-db121353fc0292ba/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Bosun",
-                "slug": "hermes",
+                "name": "gateway",
+                "slug": "hermes-db121353fc0292ba",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
@@ -783,7 +823,7 @@ mod tests {
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353fc0292ba-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "redirect_uris": [{
@@ -838,7 +878,7 @@ mod tests {
             .and(path("/api/v3/providers/oauth2/"))
             .respond_with(list(json!([{
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353fc0292ba-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "redirect_uris": [{
@@ -850,11 +890,11 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v3/core/applications/hermes/"))
+            .and(path("/api/v3/core/applications/hermes-db121353fc0292ba/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "Bosun",
-                "slug": "hermes",
+                "name": "gateway",
+                "slug": "hermes-db121353fc0292ba",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))

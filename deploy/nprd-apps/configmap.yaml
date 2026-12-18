@@ -5,7 +5,7 @@ metadata:
   namespace: hermes
 data:
   config.yaml: |
-    # Instance: Bosun (always-on nprd gateway). SuperGrok is xai-oauth on
+    # Always-on nprd gateway. SuperGrok is xai-oauth on
     # the PVC auth.json — not XAI_API_KEY, not in git.
     webapp:
       enabled: true

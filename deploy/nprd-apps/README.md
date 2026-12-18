@@ -9,7 +9,7 @@ Hand-rolled objects that **M3 will reconcile**. No `HermesAgent`, no Hermeum cha
 | Image | `nousresearch/hermes-agent:v1.0.4` |
 | Command | image entrypoint + `args: [gateway, run]` |
 | Data | PVC `/opt/data` on `truenas-csi-nfs` |
-| Instance | **Bosun** (Desktop Remote label; URL unchanged) |
+| Desktop | Label **Friday** in Hermes Desktop (not Authentik) |
 | Webapp | Service `gateway:9120` → Traefik `https://hermes.dataknife.net` |
 | CI | GitHub `main` → [GitLab bolster](https://gitlab.com/dk-raas/dkai/agents/bolster) → apply this overlay |
 
@@ -73,7 +73,7 @@ Primary until you switch.
 1. Install [Hermes Desktop](https://hermesagent.com/docs/getting-started/installation)
    (macOS bundle, or `hermes desktop` after the CLI installer).
 2. **Settings → Machines → Add connection → Remote machine**.
-3. Name **Bosun**. Machine URL `https://hermes.dataknife.net`.
+3. Name **Friday**. Machine URL `https://hermes.dataknife.net`.
 4. Authentication **Sign in** (Authentik) **or** **Session token**.
    Token: paste the 43-byte value from a **local file** you already have
    (Linux: `~/.hermes/secrets/hermes-nprd-session-token`). Copy via scp /
@@ -94,10 +94,9 @@ of the admin UI:
 # Token is an Authentik API token (once per operator). Not on argv. Not in git.
 export AUTHENTIK_URL=https://auth.dataknife.net
 export AUTHENTIK_TOKEN  # from the environment / a local file you already have
+export BOLSTER_CLUSTER=nprd-apps
+export BOLSTER_NAMESPACE=hermes
 export BOLSTER_AGENT_NAME=gateway
-export BOLSTER_OIDC_APP_NAME=Bosun
-export BOLSTER_OIDC_APP_SLUG=hermes
-export BOLSTER_OIDC_CLIENT_ID=hermes-webapp
 export BOLSTER_OIDC_PUBLIC_URL=https://hermes.dataknife.net
 export BOLSTER_OIDC_USERS=lee
 cargo run -p bolster-operator -- authentik-ensure
@@ -106,9 +105,13 @@ cargo run -p bolster-operator -- authentik-ensure
 That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
 `https://hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
-Everyone who signs in acts as this Bosun owner. Discovery must be 200 before
-this ConfigMap OIDC block is applied. Users must already exist in Authentik.
-Keep `HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.
+Authentik application name defaults to the Agent name (`gateway`). Backend slug is `hermes-<hash>` of
+`cluster/namespace/name` (`nprd-apps/hermes/gateway` → `hermes-db121353fc0292ba`,
+client `hermes-db121353fc0292ba-webapp`). Slice 0 ConfigMap still uses the hand-rolled
+`hermes-webapp` until M3 cutover. Set `BOLSTER_OIDC_APP_SLUG` /
+`BOLSTER_OIDC_CLIENT_ID` only to talk to that leftover client. Users must
+already exist in Authentik. Keep `HERMES_DASHBOARD_SESSION_TOKEN` until Sign
+in is human-proven.
 
 ## PVC home (not git)
 
@@ -137,7 +140,7 @@ tar -C "$HOME/.hermes/skills" --exclude='.env' --exclude='auth.json' \
     tar -C /opt/data/skills -xzf -
 ```
 
-Sayagaki MCP on Bosun is **stdio + a token minted at `/admin`**, not HTTP
+Sayagaki MCP on this gateway is **stdio + a token minted at `/admin`**, not HTTP
 `/mcp`. Do not copy the laptop MCP token onto `hermes-gateway-env`. Freya
 `https://freya.dataknife.net/mcp` is 401 without studio auth — leave it off
 the ConfigMap until that auth exists. GitHub: `gh` is on the PVC PATH; run
