@@ -8,7 +8,7 @@
 use std::env;
 use std::time::Duration;
 
-use bolster_crd::OidcDesired;
+use bolster_crd::{AgentRef, OidcDesired};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -547,8 +547,15 @@ fn urlencoding_lite(s: &str) -> String {
 /// `bolster-operator authentik-ensure` — env in, no secrets on argv.
 pub async fn run_ensure() -> Result<Option<Ensured>, Error> {
     let spec = env_auth_spec()?;
-    let name = env::var("BOLSTER_AGENT_NAME").unwrap_or_else(|_| "agent".into());
-    let Some(desired) = spec.desired_oidc(&name)? else {
+    let cluster = env::var("BOLSTER_CLUSTER").unwrap_or_else(|_| "nprd-apps".into());
+    let namespace = env::var("BOLSTER_NAMESPACE").unwrap_or_else(|_| "hermes".into());
+    let name = env::var("BOLSTER_AGENT_NAME").unwrap_or_else(|_| "gateway".into());
+    let agent = AgentRef {
+        cluster: &cluster,
+        namespace: &namespace,
+        name: &name,
+    };
+    let Some(desired) = spec.desired_oidc(agent)? else {
         tracing::info!("auth.mode=session-token; skipping Authentik");
         return Ok(None);
     };
@@ -594,21 +601,26 @@ fn env_auth_spec() -> Result<bolster_crd::AgentAuthSpec, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bolster_crd::{AgentAuthMode, AgentAuthSpec};
+    use bolster_crd::{AgentAuthMode, AgentAuthSpec, AgentRef};
     use serde_json::json;
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    const FRIDAY: AgentRef<'static> = AgentRef {
+        cluster: "nprd-apps",
+        namespace: "hermes",
+        name: "gateway",
+    };
 
     fn desired() -> OidcDesired {
         AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net".into()),
             allowed_users: vec!["lee".into()],
-            client_id: Some("hermes-webapp".into()),
-            application_slug: Some("hermes".into()),
             application_name: Some("Friday".into()),
+            ..AgentAuthSpec::default()
         }
-        .desired_oidc("gateway")
+        .desired_oidc(FRIDAY)
         .unwrap()
         .unwrap()
     }
@@ -668,7 +680,7 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v3/core/applications/hermes/"))
+            .and(path("/api/v3/core/applications/hermes-db121353/"))
             .respond_with(
                 ResponseTemplate::new(404).set_body_json(json!({ "detail": "not found" })),
             )
@@ -683,13 +695,13 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v3/providers/oauth2/"))
             .and(body_partial_json(json!({
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"]
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "redirect_uris": [{
@@ -703,7 +715,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v3/core/applications/"))
             .and(body_partial_json(json!({
-                "slug": "hermes",
+                "slug": "hermes-db121353",
                 "name": "Friday",
                 "provider": 7,
                 "policy_engine_mode": "any"
@@ -711,7 +723,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "pk": "app-uuid",
                 "name": "Friday",
-                "slug": "hermes",
+                "slug": "hermes-db121353",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
@@ -734,7 +746,7 @@ mod tests {
         assert_eq!(ensured.bound_users, vec!["lee"]);
         assert_eq!(
             ensured.dashboard_oauth("https://auth.dataknife.net").issuer,
-            "https://auth.dataknife.net/application/o/hermes/"
+            "https://auth.dataknife.net/application/o/hermes-db121353/"
         );
     }
 
@@ -747,7 +759,7 @@ mod tests {
             .and(path("/api/v3/providers/oauth2/"))
             .respond_with(list(json!([{
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353-webapp",
                 "client_type": "public",
                 "grant_types": [],
                 "redirect_uris": [{
@@ -759,11 +771,11 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v3/core/applications/hermes/"))
+            .and(path("/api/v3/core/applications/hermes-db121353/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
                 "name": "Friday",
-                "slug": "hermes",
+                "slug": "hermes-db121353",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
@@ -783,7 +795,7 @@ mod tests {
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "redirect_uris": [{
@@ -838,7 +850,7 @@ mod tests {
             .and(path("/api/v3/providers/oauth2/"))
             .respond_with(list(json!([{
                 "pk": 7,
-                "client_id": "hermes-webapp",
+                "client_id": "hermes-db121353-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "redirect_uris": [{
@@ -850,11 +862,11 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v3/core/applications/hermes/"))
+            .and(path("/api/v3/core/applications/hermes-db121353/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
                 "name": "Friday",
-                "slug": "hermes",
+                "slug": "hermes-db121353",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))

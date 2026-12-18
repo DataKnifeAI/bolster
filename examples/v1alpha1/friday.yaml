@@ -1,10 +1,11 @@
 # Conceptual example — CRDs not installed until M1.
-# Friday: one Agent, optional Authentik application (public PKCE).
+# Display name Friday. Backend Authentik slug is hermes-<hash>, not friday.
 ---
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: Agent
 metadata:
-  name: friday
+  name: gateway
+  namespace: hermes
 spec:
   classRef: hermes-gateway-cursor
   suspend: false
@@ -12,6 +13,6 @@ spec:
     mode: oidc
     publicUrl: https://hermes.dataknife.net
     allowedUsers: [lee]
-    clientId: hermes-webapp
-    applicationSlug: hermes
     applicationName: Friday
+    # slug/clientId omitted: hermes-<sha256(cluster/ns/name)[:8]>
+    # nprd-apps/hermes/gateway → hermes-db121353 / hermes-db121353-webapp

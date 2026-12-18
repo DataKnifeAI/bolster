@@ -140,7 +140,8 @@ callback, bound users). Authentik stays one IdP.
 apiVersion: bolster.dataknife.ai/v1alpha1
 kind: Agent
 metadata:
-  name: friday
+  name: gateway
+  namespace: hermes
 spec:
   classRef: hermes-gateway-cursor
   suspend: false
@@ -148,9 +149,9 @@ spec:
     mode: oidc
     publicUrl: https://hermes.dataknife.net
     allowedUsers: [lee]
-    clientId: hermes-webapp          # default {slug}-webapp
-    applicationSlug: hermes          # default: Agent name
-    applicationName: Friday          # default: Agent name
+    applicationName: Friday   # display only (Desktop / Authentik name)
+    # applicationSlug default: hermes-<sha256(cluster/ns/name)[:8]>
+    # clientId default: {slug}-webapp
 ```
 
 `session-token` skips Authentik. `oidc` requires `https` `publicUrl` and at

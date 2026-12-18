@@ -36,12 +36,21 @@ pub struct AgentAuthSpec {
     /// OAuth client_id. Default `{applicationSlug}-webapp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
-    /// Authentik application slug. Default: Agent name.
+    /// Authentik application slug. Default: `hermes-<hash>` of cluster/ns/name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_slug: Option<String>,
-    /// Authentik application display name. Default: Agent name.
+    /// Authentik / Desktop display name (e.g. Friday). Default: Agent name.
+    /// Never used as the backend slug.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_name: Option<String>,
+}
+
+/// Cluster identity used to mint a stable backend slug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AgentRef<'a> {
+    pub cluster: &'a str,
+    pub namespace: &'a str,
+    pub name: &'a str,
 }
 
 /// Idempotent Authentik target derived from [`AgentAuthSpec`].
@@ -68,14 +77,14 @@ pub enum AuthSpecError {
 
 impl AgentAuthSpec {
     /// `None` when Authentik should not be touched.
-    pub fn desired_oidc(&self, agent_name: &str) -> Result<Option<OidcDesired>, AuthSpecError> {
+    pub fn desired_oidc(&self, agent: AgentRef<'_>) -> Result<Option<OidcDesired>, AuthSpecError> {
         match self.mode {
             AgentAuthMode::SessionToken => Ok(None),
-            AgentAuthMode::Oidc => Ok(Some(self.oidc_desired(agent_name)?)),
+            AgentAuthMode::Oidc => Ok(Some(self.oidc_desired(agent)?)),
         }
     }
 
-    fn oidc_desired(&self, agent_name: &str) -> Result<OidcDesired, AuthSpecError> {
+    fn oidc_desired(&self, agent: AgentRef<'_>) -> Result<OidcDesired, AuthSpecError> {
         let public_url = self
             .public_url
             .as_deref()
@@ -95,12 +104,13 @@ impl AgentAuthSpec {
             return Err(AuthSpecError::MissingUsers);
         }
 
+        let hashed = oidc_backend_slug(agent);
         let application_slug = self
             .application_slug
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(agent_name)
+            .unwrap_or(hashed.as_str())
             .to_string();
         if !is_authentik_slug(&application_slug) {
             return Err(AuthSpecError::InvalidSlug(application_slug));
@@ -111,7 +121,7 @@ impl AgentAuthSpec {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(agent_name)
+            .unwrap_or(agent.name)
             .to_string();
 
         let client_id = self
@@ -130,6 +140,25 @@ impl AgentAuthSpec {
             allowed_users,
         })
     }
+}
+
+/// Backend Authentik slug: `hermes-<sha256(cluster/namespace/name)[:8]>`.
+/// Display names (Friday) are not part of this key.
+pub fn oidc_backend_slug(agent: AgentRef<'_>) -> String {
+    use sha2::{Digest, Sha256};
+    let key = format!("{}/{}/{}", agent.cluster, agent.namespace, agent.name);
+    let digest = Sha256::digest(key.as_bytes());
+    format!("hermes-{}", hex_lower(&digest[..4]))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0xf) as usize] as char);
+    }
+    s
 }
 
 /// Authentik application slugs: lowercase alphanumeric + hyphen, start with a letter.
@@ -170,31 +199,50 @@ fn normalize_https_origin(raw: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    const FRIDAY: AgentRef<'static> = AgentRef {
+        cluster: "nprd-apps",
+        namespace: "hermes",
+        name: "gateway",
+    };
+
     #[test]
     fn session_token_skips_authentik() {
         let spec = AgentAuthSpec::default();
         assert_eq!(spec.mode, AgentAuthMode::SessionToken);
-        assert_eq!(spec.desired_oidc("friday").unwrap(), None);
+        assert_eq!(spec.desired_oidc(FRIDAY).unwrap(), None);
     }
 
     #[test]
-    fn oidc_defaults_from_agent_name() {
+    fn oidc_defaults_to_hermes_hash_not_display_name() {
         let spec = AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net/".into()),
             allowed_users: vec!["lee".into()],
+            application_name: Some("Friday".into()),
             ..AgentAuthSpec::default()
         };
-        let d = spec.desired_oidc("friday").unwrap().unwrap();
-        assert_eq!(d.application_slug, "friday");
-        assert_eq!(d.application_name, "friday");
-        assert_eq!(d.client_id, "friday-webapp");
+        let d = spec.desired_oidc(FRIDAY).unwrap().unwrap();
+        assert_eq!(d.application_slug, "hermes-db121353");
+        assert_eq!(d.application_name, "Friday");
+        assert_eq!(d.client_id, "hermes-db121353-webapp");
         assert_eq!(d.redirect_uri, "https://hermes.dataknife.net/auth/callback");
-        assert_eq!(d.allowed_users, vec!["lee"]);
+        assert_ne!(d.application_slug, "friday");
+        assert_ne!(d.application_slug, "gateway");
     }
 
     #[test]
-    fn oidc_friday_overrides_match_live_client() {
+    fn oidc_backend_slug_is_stable_and_unique() {
+        assert_eq!(oidc_backend_slug(FRIDAY), "hermes-db121353");
+        let other = AgentRef {
+            cluster: "nprd-apps",
+            namespace: "hermes",
+            name: "other",
+        };
+        assert_ne!(oidc_backend_slug(FRIDAY), oidc_backend_slug(other));
+    }
+
+    #[test]
+    fn oidc_explicit_slug_override_still_allowed() {
         let spec = AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net".into()),
@@ -203,7 +251,7 @@ mod tests {
             application_slug: Some("hermes".into()),
             application_name: Some("Friday".into()),
         };
-        let d = spec.desired_oidc("gateway").unwrap().unwrap();
+        let d = spec.desired_oidc(FRIDAY).unwrap().unwrap();
         assert_eq!(d.application_slug, "hermes");
         assert_eq!(d.application_name, "Friday");
         assert_eq!(d.client_id, "hermes-webapp");
@@ -219,23 +267,23 @@ mod tests {
             ..AgentAuthSpec::default()
         };
         assert_eq!(
-            spec.desired_oidc("friday").unwrap_err(),
+            spec.desired_oidc(FRIDAY).unwrap_err(),
             AuthSpecError::MissingPublicUrl
         );
         spec.public_url = Some("http://hermes.dataknife.net".into());
         assert!(matches!(
-            spec.desired_oidc("friday").unwrap_err(),
+            spec.desired_oidc(FRIDAY).unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net/auth".into());
         assert!(matches!(
-            spec.desired_oidc("friday").unwrap_err(),
+            spec.desired_oidc(FRIDAY).unwrap_err(),
             AuthSpecError::InvalidPublicUrl(_)
         ));
         spec.public_url = Some("https://hermes.dataknife.net".into());
         spec.allowed_users.clear();
         assert_eq!(
-            spec.desired_oidc("friday").unwrap_err(),
+            spec.desired_oidc(FRIDAY).unwrap_err(),
             AuthSpecError::MissingUsers
         );
     }
@@ -247,13 +295,12 @@ mod tests {
                 "mode": "oidc",
                 "publicUrl": "https://hermes.dataknife.net",
                 "allowedUsers": ["lee"],
-                "clientId": "hermes-webapp",
-                "applicationSlug": "hermes",
                 "applicationName": "Friday"
             }"#,
         )
         .unwrap();
         assert_eq!(spec.mode, AgentAuthMode::Oidc);
-        assert_eq!(spec.client_id.as_deref(), Some("hermes-webapp"));
+        assert_eq!(spec.application_name.as_deref(), Some("Friday"));
+        assert!(spec.application_slug.is_none());
     }
 }

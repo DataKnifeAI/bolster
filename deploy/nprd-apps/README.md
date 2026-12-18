@@ -94,10 +94,10 @@ of the admin UI:
 # Token is an Authentik API token (once per operator). Not on argv. Not in git.
 export AUTHENTIK_URL=https://auth.dataknife.net
 export AUTHENTIK_TOKEN  # from the environment / a local file you already have
+export BOLSTER_CLUSTER=nprd-apps
+export BOLSTER_NAMESPACE=hermes
 export BOLSTER_AGENT_NAME=gateway
 export BOLSTER_OIDC_APP_NAME=Friday
-export BOLSTER_OIDC_APP_SLUG=hermes
-export BOLSTER_OIDC_CLIENT_ID=hermes-webapp
 export BOLSTER_OIDC_PUBLIC_URL=https://hermes.dataknife.net
 export BOLSTER_OIDC_USERS=lee
 cargo run -p bolster-operator -- authentik-ensure
@@ -106,9 +106,13 @@ cargo run -p bolster-operator -- authentik-ensure
 That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
 `https://hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
-Everyone who signs in acts as this Friday owner. Discovery must be 200 before
-this ConfigMap OIDC block is applied. Users must already exist in Authentik.
-Keep `HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.
+Display name is **Friday**. Backend slug is `hermes-<hash>` of
+`cluster/namespace/name` (`nprd-apps/hermes/gateway` → `hermes-db121353`,
+client `hermes-db121353-webapp`). Slice 0 ConfigMap still uses the hand-rolled
+`hermes-webapp` until M3 cutover. Set `BOLSTER_OIDC_APP_SLUG` /
+`BOLSTER_OIDC_CLIENT_ID` only to talk to that leftover client. Users must
+already exist in Authentik. Keep `HERMES_DASHBOARD_SESSION_TOKEN` until Sign
+in is human-proven.
 
 ## PVC home (not git)
 
