@@ -74,8 +74,8 @@ Approved UI in [`web/director.html`](../web/director.html). HTTP and certs next.
 
 - [x] Spaces / Models / Audit / Fleet chrome, Authentik Sign in / Log out
 - [x] Identity: 5-hex hash, slug `hermes-<hash>`, host `<hash>.hermes.dataknife.net`
+- [x] Operator Certificate `*.hermes.dataknife.net` (Let's Encrypt DNS-01)
 - [ ] Director Service + Authentik app (group-gated)
-- [ ] Operator Certificate `*.hermes.dataknife.net` (Let's Encrypt DNS-01)
 - [ ] Request space creates `Agent` and binds this SSO user
 
 ### Slice 1 — Inferge on the gateway

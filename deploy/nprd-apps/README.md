@@ -10,7 +10,7 @@ Hand-rolled objects that **M3 will reconcile**. No `HermesAgent`, no Hermeum cha
 | Command | image entrypoint + `args: [gateway, run]` |
 | Data | PVC `/opt/data` on `truenas-csi-nfs` |
 | Desktop | Label **Friday** in Hermes Desktop (not Authentik) |
-| Webapp | Service `gateway:9120` → Traefik `https://hermes.dataknife.net` |
+| Webapp | Service `gateway:9120` → Traefik `https://hermes.dataknife.net` (apex) and `https://db121.hermes.dataknife.net` (nested, DNS-01) |
 | CI | GitHub `main` → [GitLab bolster](https://gitlab.com/dk-raas/dkai/agents/bolster) → apply this overlay |
 
 ## Secret (not in git)
@@ -53,6 +53,16 @@ grant itself the Role). `ci-rbac.yaml` is **not** in `kustomization.yaml`.
 kubectl --context nprd-apps apply -f deploy/nprd-apps/ci-rbac.yaml
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
+
+Re-apply `ci-rbac.yaml` when the Role grows (this wave: `certificates.cert-manager.io`).
+GitLab apply cannot grant itself those verbs.
+
+Nested TLS: overlay `certificate.yaml` is Let's Encrypt DNS-01
+`*.hermes.dataknife.net` via ClusterIssuer `letsencrypt-dns01` (already on
+nprd-apps). Secret `wildcard-hermes-dataknife-net-tls` is written by
+cert-manager, not this Role. Apex Ingress still omits `secretName` (Traefik
+default `*.dataknife.net`). Nested host `db121.hermes.dataknife.net` sets
+`secretName`. Until the Certificate is Ready, apex stays up; nested TLS fails.
 
 Put a kubeconfig for that SA (context name `nprd-apps`, server
 `https://nprd-apps.dataknife.net:6443`) in GitLab project var

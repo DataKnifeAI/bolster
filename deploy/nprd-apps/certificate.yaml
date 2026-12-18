@@ -1,0 +1,17 @@
+# Nested-host TLS. ClusterIssuer letsencrypt-dns01 is DNS-01 Cloudflare
+# (dataknife.net zone). Do not reuse kube-system/wildcard-dataknife-net-tls —
+# that cert is one label and does not cover *.hermes.dataknife.net.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wildcard-hermes-dataknife-net
+  namespace: hermes
+spec:
+  secretName: wildcard-hermes-dataknife-net-tls
+  dnsNames:
+    - hermes.dataknife.net
+    - "*.hermes.dataknife.net"
+  issuerRef:
+    name: letsencrypt-dns01
+    kind: ClusterIssuer
+    group: cert-manager.io

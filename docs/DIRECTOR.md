@@ -4,8 +4,9 @@ Self-service chrome for Hermes spaces. GitOps once (`AgentClass` +
 `AgentFleet`). Users never add overlay YAML.
 
 Approved UI: [`web/director.html`](../web/director.html) (demo data, local
-session). Director HTTP, Ingress, and the operator Certificate are the next
-wave. Do not serve this file on a live host until that API exists.
+session). Director HTTP is later. Nested Ingress host and the DNS-01
+Certificate live in `deploy/nprd-apps/` (`certificate.yaml`, extra Ingress
+host). Do not serve the HTML on a live host until the director API exists.
 
 ## Identity
 

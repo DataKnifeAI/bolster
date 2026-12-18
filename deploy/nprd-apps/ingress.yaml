@@ -1,4 +1,5 @@
-# TLS uses the Traefik default wildcard (wildcard-dataknife-net-tls), same as Inferge/Sayagaki.
+# Apex uses Traefik default wildcard (wildcard-dataknife-net-tls).
+# Nested host uses the operator Certificate secret (DNS-01).
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -9,8 +10,21 @@ spec:
   tls:
     - hosts:
         - hermes.dataknife.net
+    - hosts:
+        - db121.hermes.dataknife.net
+      secretName: wildcard-hermes-dataknife-net-tls
   rules:
     - host: hermes.dataknife.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port:
+                  number: 9120
+    - host: db121.hermes.dataknife.net
       http:
         paths:
           - path: /

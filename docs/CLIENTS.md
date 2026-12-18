@@ -109,7 +109,9 @@ request time. Isolation is one owner per space URL.
 
 After cutover the machine URL is `https://<hash>.hermes.dataknife.net`
 (`nprd-apps/hermes/gateway` → `db121`). Slice 0 still publishes
-`https://hermes.dataknife.net`.
+`https://hermes.dataknife.net`. Nested TLS is Certificate
+`wildcard-hermes-dataknife-net` (DNS-01 `*.hermes.dataknife.net`); apex stays
+on the Traefik default wildcard.
 
 ## GitOps
 
