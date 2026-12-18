@@ -87,10 +87,28 @@ Env override (token, skips the form): `HERMES_DESKTOP_REMOTE_URL` +
 [multi-connection Desktop](https://hermesagent.com/docs/user-guide/multi-connection-desktop)
 and [webapp-auth](https://hermesagent.com/docs/user-guide/features/webapp-auth).
 
-Authentik objects live on **prd-apps** (slug `hermes`, public client
-`hermes-webapp`, redirect `https://hermes.dataknife.net/auth/callback`).
-Bound to user `lee` only — everyone who signs in acts as this Bosun owner.
-Discovery must be 200 before this ConfigMap OIDC block is applied.
+Authentik objects live on **prd-apps**. Create them with the operator instead
+of the admin UI:
+
+```bash
+# Token is an Authentik API token (once per operator). Not on argv. Not in git.
+export AUTHENTIK_URL=https://auth.dataknife.net
+export AUTHENTIK_TOKEN  # from the environment / a local file you already have
+export BOLSTER_AGENT_NAME=gateway
+export BOLSTER_OIDC_APP_NAME=Bosun
+export BOLSTER_OIDC_APP_SLUG=hermes
+export BOLSTER_OIDC_CLIENT_ID=hermes-webapp
+export BOLSTER_OIDC_PUBLIC_URL=https://hermes.dataknife.net
+export BOLSTER_OIDC_USERS=lee
+cargo run -p bolster-operator -- authentik-ensure
+```
+
+That call is idempotent: public PKCE, `grant_types` always include
+`authorization_code` (empty grants caused SSO "malformed request"), redirect
+`https://hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
+Everyone who signs in acts as this Bosun owner. Discovery must be 200 before
+this ConfigMap OIDC block is applied. Users must already exist in Authentik.
+Keep `HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.
 
 ## PVC home (not git)
 

@@ -9,3 +9,5 @@ description = "Bolster Kubernetes CRD types (v1alpha1 sketch)"
 serde = { workspace = true }
 serde_json = { workspace = true }
 schemars = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }

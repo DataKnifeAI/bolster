@@ -78,6 +78,9 @@ Prove the **same objects** the operator will later reconcile. No Hermeum chart.
 
 - [ ] Generate/install CRDs (`AgentClass`, `Agent`, `SandboxProfile`, `DependencyBundle`)
 - [ ] Typed `acp.backend` and `common.gateway.webapp` on the class
+- [x] Optional `Agent.spec.auth` (`session-token` | `oidc`) + Authentik ensure
+      client (`bolster-operator authentik-ensure`). Public PKCE, never empty
+      `grant_types`. Watch/reconcile still pending.
 - [ ] Operator watches resources; status `Phase=Pending` stub
 - [ ] `cargo test` + kind/k3d smoke (apply CRDs)
 
@@ -92,6 +95,8 @@ Prove the **same objects** the operator will later reconcile. No Hermeum chart.
 
 - [ ] `runtime: hermes` creates/owns StatefulSet + PVC `/opt/data` + Service 9120
 - [ ] ConfigMap (webapp `public_url`, trusted proxies) + envFrom secret
+- [ ] When `spec.auth.mode: oidc`, ensure Authentik app and write
+      `dashboard.oauth.self_hosted` (issuer, client_id, scopes)
 - [ ] Ingress or HTTPRoute from `common.gateway`
 - [ ] Wire `baseUrl` or secret bundles (vLLM, Cursor key, xAI)
 - [ ] Document Billet as out-of-cluster inference option

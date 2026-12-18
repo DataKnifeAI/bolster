@@ -126,7 +126,37 @@ spec:
   classRef: hermes-gateway-cursor
   # sparse overrides only
   suspend: false
+  # default: session-token (Secret only; no Authentik objects)
+  # auth:
+  #   mode: session-token
 ```
+
+Webapp Sign in is **optional**. Isolation is still one Agent (STS + PVC + URL)
+per person. When `auth.mode` is `oidc`, that Agent gets **its own** Authentik
+application (public PKCE, `authorization_code` + `refresh_token`, that
+callback, bound users). Authentik stays one IdP.
+
+```yaml
+apiVersion: bolster.dataknife.ai/v1alpha1
+kind: Agent
+metadata:
+  name: bosun
+spec:
+  classRef: hermes-gateway-cursor
+  suspend: false
+  auth:
+    mode: oidc
+    publicUrl: https://hermes.dataknife.net
+    allowedUsers: [lee]
+    clientId: hermes-webapp          # default {slug}-webapp
+    applicationSlug: hermes          # default: Agent name
+    applicationName: Bosun           # default: Agent name
+```
+
+`session-token` skips Authentik. `oidc` requires `https` `publicUrl` and at
+least one `allowedUsers` username that **already exists** in Authentik (the
+operator does not create users). Empty `grant_types` on the provider is a
+create-default footgun; ensure always sets `authorization_code`.
 
 ## AgentFleet
 
@@ -182,6 +212,7 @@ What Hermeum would have owned, Bolster owns as native objects:
 | `hermes.config.raw.model` | `AgentClass.spec.model` |
 | StatefulSet / PVC `/opt/data` | M3 reconciler (Slice 0: `deploy/nprd-apps/`) |
 | Ingress / Webapp 9120 | `common.gateway.webapp` |
+| Authentik app / OIDC | `Agent.spec.auth.mode: oidc` (optional) |
 | `security.networkPolicy` | `SandboxProfile` |
 | `searxng` / `camofox` | `DependencyBundle` (sidecar kind) |
 | `profiles` | multiple `Agent`s for true sub-agents |

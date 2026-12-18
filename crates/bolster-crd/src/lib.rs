@@ -6,6 +6,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+mod auth;
+pub use auth::{AgentAuthMode, AgentAuthSpec, AuthSpecError, OidcDesired};
+
 pub const API_GROUP: &str = "bolster.dataknife.ai";
 pub const API_VERSION: &str = "v1alpha1";
 
@@ -70,6 +73,13 @@ pub struct AgentSpec {
     pub model: ModelSpec,
     #[serde(default)]
     pub suspend: bool,
+    /// Webapp sign-in. Default `session-token` (no Authentik objects).
+    #[serde(default, skip_serializing_if = "is_default_auth")]
+    pub auth: AgentAuthSpec,
+}
+
+fn is_default_auth(auth: &AgentAuthSpec) -> bool {
+    *auth == AgentAuthSpec::default()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

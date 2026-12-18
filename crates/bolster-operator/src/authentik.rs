@@ -1,0 +1,878 @@
+//! Idempotent Authentik OAuth2 application for one Hermes instance.
+//!
+//! Public PKCE client, `authorization_code` + `refresh_token` grants (empty
+//! `grant_types` is the Bosun "malformed request" footgun), strict callback,
+//! user bindings. Does not create Authentik users. Never logs tokens or
+//! `client_secret`.
+
+use std::env;
+use std::time::Duration;
+
+use bolster_crd::OidcDesired;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use thiserror::Error;
+
+const GRANT_AUTHORIZATION_CODE: &str = "authorization_code";
+const GRANT_REFRESH_TOKEN: &str = "refresh_token";
+const CLIENT_TYPE_PUBLIC: &str = "public";
+
+const FLOW_AUTHENTICATION: &str = "default-authentication-flow";
+const FLOW_AUTHORIZATION: &str = "default-provider-authorization-implicit-consent";
+const FLOW_INVALIDATION: &str = "default-invalidation-flow";
+
+const SCOPE_MANAGED: &[&str] = &[
+    "goauthentik.io/providers/oauth2/scope-openid",
+    "goauthentik.io/providers/oauth2/scope-profile",
+    "goauthentik.io/providers/oauth2/scope-email",
+];
+
+#[derive(Debug, Error)]
+pub enum Error {
+    #[error("missing environment variable {0}")]
+    MissingEnv(&'static str),
+    #[error("authentik HTTP {method} {path} -> {status}: {body}")]
+    Http {
+        method: String,
+        path: String,
+        status: u16,
+        body: String,
+    },
+    #[error("authentik {0} not found")]
+    NotFound(&'static str),
+    #[error("authentik user {0} does not exist (operator does not create users)")]
+    MissingUser(String),
+    #[error(transparent)]
+    AuthSpec(#[from] bolster_crd::AuthSpecError),
+    #[error(transparent)]
+    Request(#[from] reqwest::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ensured {
+    pub provider_pk: i32,
+    pub application_slug: String,
+    pub client_id: String,
+    pub created_provider: bool,
+    pub patched_provider: bool,
+    pub created_application: bool,
+    pub bound_users: Vec<String>,
+}
+
+impl Ensured {
+    /// Values M3 writes into `dashboard.oauth.self_hosted`.
+    pub fn dashboard_oauth(&self, authentik_base: &str) -> DashboardOauth {
+        let base = authentik_base.trim_end_matches('/');
+        DashboardOauth {
+            issuer: format!("{base}/application/o/{}/", self.application_slug),
+            client_id: self.client_id.clone(),
+            scopes: vec!["openid".into(), "profile".into(), "email".into()],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DashboardOauth {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+}
+
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+    token: String,
+}
+
+impl Client {
+    pub fn new(base: impl Into<String>, token: impl Into<String>) -> Result<Self, Error> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .user_agent(concat!("bolster-operator/", env!("CARGO_PKG_VERSION")))
+            .build()?;
+        Ok(Self {
+            http,
+            base: base.into().trim_end_matches('/').to_string(),
+            token: token.into(),
+        })
+    }
+
+    pub fn from_env() -> Result<Self, Error> {
+        let base = env::var("AUTHENTIK_URL").map_err(|_| Error::MissingEnv("AUTHENTIK_URL"))?;
+        let token =
+            env::var("AUTHENTIK_TOKEN").map_err(|_| Error::MissingEnv("AUTHENTIK_TOKEN"))?;
+        if token.trim().is_empty() {
+            return Err(Error::MissingEnv("AUTHENTIK_TOKEN"));
+        }
+        Self::new(base, token)
+    }
+
+    pub async fn ensure(&self, desired: &OidcDesired) -> Result<Ensured, Error> {
+        let flows = self.resolve_flows().await?;
+        let mappings = self.resolve_scope_mappings().await?;
+        let signing_key = self.resolve_signing_key().await?;
+
+        let (provider_pk, created_provider, patched_provider) = self
+            .ensure_provider(desired, &flows, &mappings, &signing_key)
+            .await?;
+        let (application_pk, created_application) =
+            self.ensure_application(desired, provider_pk).await?;
+        let bound_users = self
+            .ensure_user_bindings(&application_pk, &desired.allowed_users)
+            .await?;
+
+        Ok(Ensured {
+            provider_pk,
+            application_slug: desired.application_slug.clone(),
+            client_id: desired.client_id.clone(),
+            created_provider,
+            patched_provider,
+            created_application,
+            bound_users,
+        })
+    }
+
+    async fn ensure_provider(
+        &self,
+        desired: &OidcDesired,
+        flows: &Flows,
+        mappings: &[String],
+        signing_key: &str,
+    ) -> Result<(i32, bool, bool), Error> {
+        let redirect = vec![RedirectUri {
+            matching_mode: "strict".into(),
+            url: desired.redirect_uri.clone(),
+            redirect_uri_type: "authorization".into(),
+        }];
+        let grants = vec![
+            GRANT_AUTHORIZATION_CODE.to_string(),
+            GRANT_REFRESH_TOKEN.to_string(),
+        ];
+        let name = format!("{} Hermes", desired.application_name);
+
+        if let Some(existing) = self.find_provider(&desired.client_id).await? {
+            let needs_patch = !existing
+                .grant_types
+                .iter()
+                .any(|g| g == GRANT_AUTHORIZATION_CODE)
+                || existing.client_type != CLIENT_TYPE_PUBLIC
+                || !redirect_has(&existing.redirect_uris, &desired.redirect_uri);
+            if needs_patch {
+                let body = json!({
+                    "name": name,
+                    "client_type": CLIENT_TYPE_PUBLIC,
+                    "grant_types": grants,
+                    "redirect_uris": redirect,
+                    "property_mappings": mappings,
+                });
+                let _: Provider = self
+                    .json(
+                        reqwest::Method::PATCH,
+                        &format!("/api/v3/providers/oauth2/{}/", existing.pk),
+                        Some(&body),
+                    )
+                    .await?;
+                tracing::info!(
+                    pk = existing.pk,
+                    client_id = %desired.client_id,
+                    "patched Authentik OAuth2 provider (grant_types/redirect/public)"
+                );
+                return Ok((existing.pk, false, true));
+            }
+            return Ok((existing.pk, false, false));
+        }
+
+        let body = json!({
+            "name": name,
+            "authentication_flow": flows.authentication,
+            "authorization_flow": flows.authorization,
+            "invalidation_flow": flows.invalidation,
+            "property_mappings": mappings,
+            "client_type": CLIENT_TYPE_PUBLIC,
+            "client_id": desired.client_id,
+            "grant_types": grants,
+            "redirect_uris": redirect,
+            "sub_mode": "user_username",
+            "issuer_mode": "per_provider",
+            "include_claims_in_id_token": true,
+            "signing_key": signing_key,
+        });
+        let created: Provider = self
+            .json(
+                reqwest::Method::POST,
+                "/api/v3/providers/oauth2/",
+                Some(&body),
+            )
+            .await?;
+        tracing::info!(
+            pk = created.pk,
+            client_id = %desired.client_id,
+            "created Authentik OAuth2 provider"
+        );
+        Ok((created.pk, true, false))
+    }
+
+    async fn ensure_application(
+        &self,
+        desired: &OidcDesired,
+        provider_pk: i32,
+    ) -> Result<(String, bool), Error> {
+        if let Some(existing) = self.find_application(&desired.application_slug).await? {
+            let provider_ok = existing.provider == Some(provider_pk);
+            let mode_ok = existing.policy_engine_mode.as_deref() == Some("any");
+            let name_ok = existing.name == desired.application_name;
+            if !provider_ok || !mode_ok || !name_ok {
+                let body = json!({
+                    "name": desired.application_name,
+                    "slug": desired.application_slug,
+                    "provider": provider_pk,
+                    "policy_engine_mode": "any",
+                });
+                let _: Application = self
+                    .json(
+                        reqwest::Method::PATCH,
+                        &format!("/api/v3/core/applications/{}/", desired.application_slug),
+                        Some(&body),
+                    )
+                    .await?;
+            }
+            return Ok((existing.pk, false));
+        }
+        let body = json!({
+            "name": desired.application_name,
+            "slug": desired.application_slug,
+            "provider": provider_pk,
+            "policy_engine_mode": "any",
+        });
+        let created: Application = self
+            .json(
+                reqwest::Method::POST,
+                "/api/v3/core/applications/",
+                Some(&body),
+            )
+            .await?;
+        tracing::info!(slug = %desired.application_slug, "created Authentik application");
+        Ok((created.pk, true))
+    }
+
+    async fn ensure_user_bindings(
+        &self,
+        application_pk: &str,
+        usernames: &[String],
+    ) -> Result<Vec<String>, Error> {
+        let existing: List<Binding> = self
+            .json(
+                reqwest::Method::GET,
+                &format!("/api/v3/policies/bindings/?target={application_pk}&page_size=100"),
+                None,
+            )
+            .await?;
+        let mut bound = Vec::new();
+        for username in usernames {
+            let user = self
+                .find_user(username)
+                .await?
+                .ok_or_else(|| Error::MissingUser(username.clone()))?;
+            let already = existing
+                .results
+                .iter()
+                .any(|b| b.user == Some(user.pk) && b.enabled);
+            if already {
+                bound.push(username.clone());
+                continue;
+            }
+            let body = json!({
+                "user": user.pk,
+                "target": application_pk,
+                "order": 0,
+                "timeout": 30,
+                "enabled": true,
+                "negate": false,
+                "failure_result": false,
+            });
+            let _: Value = self
+                .json(
+                    reqwest::Method::POST,
+                    "/api/v3/policies/bindings/",
+                    Some(&body),
+                )
+                .await?;
+            bound.push(username.clone());
+        }
+        Ok(bound)
+    }
+
+    async fn find_provider(&self, client_id: &str) -> Result<Option<Provider>, Error> {
+        let list: List<Provider> = self
+            .json(
+                reqwest::Method::GET,
+                "/api/v3/providers/oauth2/?page_size=100",
+                None,
+            )
+            .await?;
+        Ok(list.results.into_iter().find(|p| p.client_id == client_id))
+    }
+
+    async fn find_application(&self, slug: &str) -> Result<Option<Application>, Error> {
+        match self
+            .json::<Application>(
+                reqwest::Method::GET,
+                &format!("/api/v3/core/applications/{slug}/"),
+                None,
+            )
+            .await
+        {
+            Ok(app) => Ok(Some(app)),
+            Err(Error::Http { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn find_user(&self, username: &str) -> Result<Option<User>, Error> {
+        let list: List<User> = self
+            .json(
+                reqwest::Method::GET,
+                &format!(
+                    "/api/v3/core/users/?username={}&page_size=20",
+                    urlencoding_lite(username)
+                ),
+                None,
+            )
+            .await?;
+        Ok(list.results.into_iter().find(|u| u.username == username))
+    }
+
+    async fn resolve_flows(&self) -> Result<Flows, Error> {
+        Ok(Flows {
+            authentication: self.flow_pk(FLOW_AUTHENTICATION).await?,
+            authorization: self.flow_pk(FLOW_AUTHORIZATION).await?,
+            invalidation: self.flow_pk(FLOW_INVALIDATION).await?,
+        })
+    }
+
+    async fn flow_pk(&self, slug: &str) -> Result<String, Error> {
+        let list: List<Flow> = self
+            .json(
+                reqwest::Method::GET,
+                &format!("/api/v3/flows/instances/?slug={slug}"),
+                None,
+            )
+            .await?;
+        list.results
+            .into_iter()
+            .find(|f| f.slug == slug)
+            .map(|f| f.pk)
+            .ok_or(Error::NotFound("flow"))
+    }
+
+    async fn resolve_scope_mappings(&self) -> Result<Vec<String>, Error> {
+        let list: List<ScopeMapping> = self
+            .json(
+                reqwest::Method::GET,
+                "/api/v3/propertymappings/provider/scope/?page_size=100",
+                None,
+            )
+            .await?;
+        let mut pks = Vec::new();
+        for managed in SCOPE_MANAGED {
+            let pk = list
+                .results
+                .iter()
+                .find(|m| m.managed.as_deref() == Some(*managed))
+                .map(|m| m.pk.clone())
+                .ok_or(Error::NotFound("scope mapping"))?;
+            pks.push(pk);
+        }
+        Ok(pks)
+    }
+
+    async fn resolve_signing_key(&self) -> Result<String, Error> {
+        let list: List<Certificate> = self
+            .json(
+                reqwest::Method::GET,
+                "/api/v3/crypto/certificatekeypairs/?has_key=true&page_size=20",
+                None,
+            )
+            .await?;
+        let default = list
+            .results
+            .iter()
+            .find(|c| c.managed.as_deref().is_some_and(|m| m.contains("default")));
+        default
+            .or(list.results.first())
+            .map(|c| c.pk.clone())
+            .ok_or(Error::NotFound("signing key"))
+    }
+
+    async fn json<T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<T, Error> {
+        let url = format!("{}{path}", self.base);
+        let mut req = self
+            .http
+            .request(method.clone(), &url)
+            .bearer_auth(&self.token)
+            .header(reqwest::header::ACCEPT, "application/json");
+        if let Some(body) = body {
+            req = req.json(body);
+        }
+        let response = req.send().await?;
+        let status = response.status();
+        let bytes = response.bytes().await?;
+        if !status.is_success() {
+            let raw = String::from_utf8_lossy(&bytes);
+            return Err(Error::Http {
+                method: method.to_string(),
+                path: path.to_string(),
+                status: status.as_u16(),
+                body: truncate_body(&raw),
+            });
+        }
+        if bytes.is_empty() {
+            return serde_json::from_str("null").map_err(Error::from);
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+}
+
+struct Flows {
+    authentication: String,
+    authorization: String,
+    invalidation: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct List<T> {
+    results: Vec<T>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Provider {
+    pk: i32,
+    #[serde(default)]
+    client_id: String,
+    #[serde(default)]
+    client_type: String,
+    #[serde(default)]
+    grant_types: Vec<String>,
+    #[serde(default)]
+    redirect_uris: Vec<RedirectUri>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RedirectUri {
+    matching_mode: String,
+    url: String,
+    #[serde(default = "authorization_redirect")]
+    redirect_uri_type: String,
+}
+
+fn authorization_redirect() -> String {
+    "authorization".into()
+}
+
+#[derive(Debug, Deserialize)]
+struct Application {
+    pk: String,
+    name: String,
+    #[allow(dead_code)]
+    slug: String,
+    #[serde(default)]
+    provider: Option<i32>,
+    #[serde(default)]
+    policy_engine_mode: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct User {
+    pk: i32,
+    username: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Binding {
+    #[serde(default)]
+    user: Option<i32>,
+    #[serde(default = "default_true")]
+    enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+struct Flow {
+    pk: String,
+    slug: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct ScopeMapping {
+    pk: String,
+    #[serde(default)]
+    managed: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Certificate {
+    pk: String,
+    #[serde(default)]
+    managed: Option<String>,
+}
+
+fn redirect_has(uris: &[RedirectUri], url: &str) -> bool {
+    uris.iter().any(|u| u.url == url)
+}
+
+fn truncate_body(raw: &str) -> String {
+    let mut s = raw.replace("client_secret", "[redacted]");
+    if s.len() > 512 {
+        s.truncate(512);
+        s.push('…');
+    }
+    s
+}
+
+fn urlencoding_lite(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+/// `bolster-operator authentik-ensure` — env in, no secrets on argv.
+pub async fn run_ensure() -> Result<Option<Ensured>, Error> {
+    let spec = env_auth_spec()?;
+    let name = env::var("BOLSTER_AGENT_NAME").unwrap_or_else(|_| "agent".into());
+    let Some(desired) = spec.desired_oidc(&name)? else {
+        tracing::info!("auth.mode=session-token; skipping Authentik");
+        return Ok(None);
+    };
+    let authentik_url =
+        env::var("AUTHENTIK_URL").map_err(|_| Error::MissingEnv("AUTHENTIK_URL"))?;
+    let client = Client::from_env()?;
+    let ensured = client.ensure(&desired).await?;
+    let oauth = ensured.dashboard_oauth(&authentik_url);
+    tracing::info!(
+        slug = %ensured.application_slug,
+        client_id = %ensured.client_id,
+        issuer = %oauth.issuer,
+        provider_pk = ensured.provider_pk,
+        created_provider = ensured.created_provider,
+        patched_provider = ensured.patched_provider,
+        "Authentik OIDC client ensured"
+    );
+    Ok(Some(ensured))
+}
+
+fn env_auth_spec() -> Result<bolster_crd::AgentAuthSpec, Error> {
+    use bolster_crd::{AgentAuthMode, AgentAuthSpec};
+    let mode = env::var("BOLSTER_AUTH_MODE").unwrap_or_else(|_| "oidc".into());
+    let mode = match mode.as_str() {
+        "session-token" => AgentAuthMode::SessionToken,
+        _ => AgentAuthMode::Oidc,
+    };
+    let users = env::var("BOLSTER_OIDC_USERS").unwrap_or_default();
+    Ok(AgentAuthSpec {
+        mode,
+        public_url: env::var("BOLSTER_OIDC_PUBLIC_URL").ok(),
+        allowed_users: users
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        client_id: env::var("BOLSTER_OIDC_CLIENT_ID").ok(),
+        application_slug: env::var("BOLSTER_OIDC_APP_SLUG").ok(),
+        application_name: env::var("BOLSTER_OIDC_APP_NAME").ok(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bolster_crd::{AgentAuthMode, AgentAuthSpec};
+    use serde_json::json;
+    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn desired() -> OidcDesired {
+        AgentAuthSpec {
+            mode: AgentAuthMode::Oidc,
+            public_url: Some("https://hermes.dataknife.net".into()),
+            allowed_users: vec!["lee".into()],
+            client_id: Some("hermes-webapp".into()),
+            application_slug: Some("hermes".into()),
+            application_name: Some("Bosun".into()),
+        }
+        .desired_oidc("gateway")
+        .unwrap()
+        .unwrap()
+    }
+
+    fn list(results: Value) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_json(json!({ "results": results }))
+    }
+
+    async fn stub_lookups(server: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path("/api/v3/flows/instances/"))
+            .respond_with(|req: &wiremock::Request| {
+                let slug = req
+                    .url
+                    .query_pairs()
+                    .find(|(k, _)| k == "slug")
+                    .map(|(_, v)| v.to_string())
+                    .unwrap_or_default();
+                list(json!([{ "pk": format!("{slug}-pk"), "slug": slug }]))
+            })
+            .mount(server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/propertymappings/provider/scope/"))
+            .respond_with(list(json!([
+                { "pk": "map-openid", "managed": "goauthentik.io/providers/oauth2/scope-openid" },
+                { "pk": "map-profile", "managed": "goauthentik.io/providers/oauth2/scope-profile" },
+                { "pk": "map-email", "managed": "goauthentik.io/providers/oauth2/scope-email" }
+            ])))
+            .mount(server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/crypto/certificatekeypairs/"))
+            .respond_with(list(json!([
+                { "pk": "cert-pk", "managed": "goauthentik.io/crypto/default" }
+            ])))
+            .mount(server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/users/"))
+            .respond_with(list(json!([{ "pk": 3, "username": "lee" }])))
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn creates_public_provider_with_authorization_code() {
+        let server = MockServer::start().await;
+        stub_lookups(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes/"))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({ "detail": "not found" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/policies/bindings/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .and(body_partial_json(json!({
+                "client_id": "hermes-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"]
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "pk": 7,
+                "client_id": "hermes-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback",
+                    "redirect_uri_type": "authorization"
+                }]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/core/applications/"))
+            .and(body_partial_json(json!({
+                "slug": "hermes",
+                "name": "Bosun",
+                "provider": 7,
+                "policy_engine_mode": "any"
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+                "pk": "app-uuid",
+                "name": "Bosun",
+                "slug": "hermes",
+                "provider": 7,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/policies/bindings/"))
+            .and(body_partial_json(
+                json!({ "user": 3, "target": "app-uuid" }),
+            ))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "pk": 1 })))
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let ensured = client.ensure(&desired()).await.unwrap();
+        assert!(ensured.created_provider);
+        assert!(!ensured.patched_provider);
+        assert_eq!(ensured.provider_pk, 7);
+        assert_eq!(ensured.bound_users, vec!["lee"]);
+        assert_eq!(
+            ensured.dashboard_oauth("https://auth.dataknife.net").issuer,
+            "https://auth.dataknife.net/application/o/hermes/"
+        );
+    }
+
+    #[tokio::test]
+    async fn patches_empty_grant_types() {
+        let server = MockServer::start().await;
+        stub_lookups(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([{
+                "pk": 7,
+                "client_id": "hermes-webapp",
+                "client_type": "public",
+                "grant_types": [],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback",
+                    "redirect_uri_type": "authorization"
+                }]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": "app-uuid",
+                "name": "Bosun",
+                "slug": "hermes",
+                "provider": 7,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/policies/bindings/"))
+            .respond_with(list(json!([{ "user": 3, "enabled": true }])))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("PATCH"))
+            .and(path("/api/v3/providers/oauth2/7/"))
+            .and(body_partial_json(json!({
+                "grant_types": ["authorization_code", "refresh_token"],
+                "client_type": "public"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": 7,
+                "client_id": "hermes-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let ensured = client.ensure(&desired()).await.unwrap();
+        assert!(!ensured.created_provider);
+        assert!(ensured.patched_provider);
+        assert_eq!(ensured.bound_users, vec!["lee"]);
+    }
+
+    #[tokio::test]
+    async fn missing_user_is_an_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/flows/instances/"))
+            .respond_with(|req: &wiremock::Request| {
+                let slug = req
+                    .url
+                    .query_pairs()
+                    .find(|(k, _)| k == "slug")
+                    .map(|(_, v)| v.to_string())
+                    .unwrap_or_default();
+                list(json!([{ "pk": format!("{slug}-pk"), "slug": slug }]))
+            })
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/propertymappings/provider/scope/"))
+            .respond_with(list(json!([
+                { "pk": "map-openid", "managed": "goauthentik.io/providers/oauth2/scope-openid" },
+                { "pk": "map-profile", "managed": "goauthentik.io/providers/oauth2/scope-profile" },
+                { "pk": "map-email", "managed": "goauthentik.io/providers/oauth2/scope-email" }
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/crypto/certificatekeypairs/"))
+            .respond_with(list(
+                json!([{ "pk": "cert-pk", "managed": "goauthentik.io/crypto/default" }]),
+            ))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([{
+                "pk": 7,
+                "client_id": "hermes-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback",
+                    "redirect_uri_type": "authorization"
+                }]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": "app-uuid",
+                "name": "Bosun",
+                "slug": "hermes",
+                "provider": 7,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/policies/bindings/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/users/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let err = client.ensure(&desired()).await.unwrap_err();
+        assert!(matches!(err, Error::MissingUser(u) if u == "lee"));
+    }
+}
