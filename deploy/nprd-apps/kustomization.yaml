@@ -6,7 +6,6 @@ namespace: hermes
 labels:
   - pairs:
       app.kubernetes.io/part-of: bolster
-      app.kubernetes.io/name: hermes-gateway
       managed-by: gitlab-ci
       cluster: nprd-apps
     includeSelectors: false
@@ -18,3 +17,4 @@ resources:
   - ingress.yaml
   - certificate.yaml
   - networkpolicy.yaml
+  - operator.yaml

@@ -73,6 +73,7 @@ test:
       grep -q 'kind: Certificate' /tmp/bolster-nprd.yaml
       grep -q 'db121.hermes.dataknife.net' /tmp/bolster-nprd.yaml
       grep -q 'kind: NetworkPolicy' /tmp/bolster-nprd.yaml
+      grep -q 'name: bolster-operator' /tmp/bolster-nprd.yaml
       if grep -Eq 'kind:[[:space:]]*(HermesAgent|HelmChart)' /tmp/bolster-nprd.yaml; then
         echo "Slice 0 must not emit HermesAgent or HelmChart"
         exit 1
@@ -137,10 +138,12 @@ deploy-gateway:
   resource_group: bolster-nprd
   needs:
     - test
+    - publish-operator
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   variables:
     KUBECONFIG: /tmp/kubeconfig
+    OPERATOR_IMAGE: bolster-operator
   before_script:
     - |
       set -euo pipefail
@@ -173,8 +176,12 @@ deploy-gateway:
     - |
       set -euo pipefail
       CONTEXT="nprd-apps"
-      echo "Applying deploy/nprd-apps (Hermes gateway, not the operator stub)"
+      echo "Applying deploy/nprd-apps (gateway + operator)"
       kubectl --context "$CONTEXT" apply -k deploy/nprd-apps
+      SHA_TAG="${CI_COMMIT_SHORT_SHA:-$CI_PIPELINE_ID}"
+      DEST="${HARBOR_REGISTRY:-harbor.dataknife.net}/${HARBOR_PROJECT:-library}/${OPERATOR_IMAGE:-bolster-operator}:$SHA_TAG"
+      echo "Pinning operator image $DEST"
+      kubectl --context "$CONTEXT" -n hermes set image deployment/bolster-operator operator="$DEST"
       # hermes-deploy cannot get secrets. hermes-gateway-env is out of band.
       # Missing env secret shows up as CreateContainerConfigError on rollout.
       if ! kubectl --context "$CONTEXT" -n hermes rollout status statefulset/gateway --timeout=300s; then
@@ -182,14 +189,29 @@ deploy-gateway:
         echo "rollout failed. If pods are CreateContainerConfigError, create hermes-gateway-env out of band."
         exit 1
       fi
+      if ! kubectl --context "$CONTEXT" -n hermes rollout status deployment/bolster-operator --timeout=300s; then
+        kubectl --context "$CONTEXT" -n hermes get pods -l app.kubernetes.io/name=bolster-operator -o wide
+        echo "operator rollout failed"
+        exit 1
+      fi
       unset SSL_CERT_FILE
+      gw_ok=0
+      dir_ok=0
       for _ in 1 2 3 4 5 6 7 8 9 10; do
         code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://hermes.dataknife.net/ || true)"
         echo "https://hermes.dataknife.net -> $code"
         case "$code" in
-          200|301|302|401|403) exit 0 ;;
+          200|301|302|401|403) gw_ok=1 ;;
         esac
+        dcode="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://bolster.dataknife.net/api/health || true)"
+        echo "https://bolster.dataknife.net/api/health -> $dcode"
+        case "$dcode" in
+          200) dir_ok=1 ;;
+        esac
+        if [ "$gw_ok" = 1 ] && [ "$dir_ok" = 1 ]; then
+          exit 0
+        fi
         sleep 3
       done
-      echo "Gateway HTTP did not respond"
+      echo "Gateway or director HTTP did not respond"
       exit 1

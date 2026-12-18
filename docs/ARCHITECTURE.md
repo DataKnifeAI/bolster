@@ -74,8 +74,9 @@ DependencyBundle  SandboxProfile  RuntimeAdapter
   `session-token` skips Authentik. One remaining human piece: Authentik API
   token for the operator, plus users that already exist on the IdP.
 - Per task: assign to a warm gateway **or** ephemeral Job/Pod from the same class
-- Optional: director Service for Inferge / non-GitOps task submit.
-  Chrome: [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
+- Director: operator HTTP at `https://bolster.dataknife.net` (Ingress owned
+  by the operator, Traefik default wildcard). Chrome:
+  [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
   Per-space Ingress host is `<hash>.hermes.dataknife.net`; TLS
   `*.hermes.dataknife.net` (DNS-01). Apex `hermes.dataknife.net` is Slice 0
   until cutover.

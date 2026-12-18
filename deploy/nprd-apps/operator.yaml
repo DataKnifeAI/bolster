@@ -1,0 +1,63 @@
+# GitOps installs the operator. The process owns director Service, Ingress
+# (bolster.dataknife.net, Traefik default wildcard), and NetworkPolicy.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bolster-operator
+  namespace: hermes
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bolster-operator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: bolster-operator
+        app.kubernetes.io/part-of: bolster
+    spec:
+      serviceAccountName: bolster-operator
+      imagePullSecrets:
+        - name: harbor-registry-secret
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: operator
+          image: harbor.dataknife.net/library/bolster-operator:latest
+          imagePullPolicy: Always
+          args: []
+          env:
+            - name: RUST_LOG
+              value: info
+            - name: BOLSTER_CLUSTER
+              value: nprd-apps
+            - name: BOLSTER_NAMESPACE
+              value: hermes
+            - name: BOLSTER_DIRECTOR_BIND
+              value: 0.0.0.0:8080
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
