@@ -175,11 +175,13 @@ deploy-gateway:
       CONTEXT="nprd-apps"
       echo "Applying deploy/nprd-apps (Hermes gateway, not the operator stub)"
       kubectl --context "$CONTEXT" apply -k deploy/nprd-apps
-      if ! kubectl --context "$CONTEXT" -n hermes get secret hermes-gateway-env >/dev/null 2>&1; then
-        echo "Missing secret hermes/hermes-gateway-env (HERMES_DASHBOARD_SESSION_TOKEN). Create it out of band; Webapp fails closed without it."
+      # hermes-deploy cannot get secrets. hermes-gateway-env is out of band.
+      # Missing env secret shows up as CreateContainerConfigError on rollout.
+      if ! kubectl --context "$CONTEXT" -n hermes rollout status statefulset/gateway --timeout=300s; then
+        kubectl --context "$CONTEXT" -n hermes get pods -o wide
+        echo "rollout failed. If pods are CreateContainerConfigError, create hermes-gateway-env out of band."
         exit 1
       fi
-      kubectl --context "$CONTEXT" -n hermes rollout status statefulset/gateway --timeout=300s
       unset SSL_CERT_FILE
       for _ in 1 2 3 4 5 6 7 8 9 10; do
         code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://hermes.dataknife.net/ || true)"
