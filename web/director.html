@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Approved director chrome. Demo data (lee / nprd-apps). Friday is Desktop-only. -->
+<!-- Director chrome. Slice 0 slug hermes-db121. DNS-01. Friday is Desktop-only. -->
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
@@ -447,20 +447,12 @@
 <div class="modal" id="oauth" role="dialog" aria-modal="true" aria-labelledby="oauth-title"></div>
 <script>
 const PROVIDERS = [
-  { id: "nous", title: "Nous Portal", pitch: "One OAuth. Models and hosted tools on one bill.", featured: true, url: "https://portal.nousresearch.com/device", code: "NOUS-4K2P" },
-  { id: "xai-oauth", title: "xAI Grok", pitch: "Click the link. SuperGrok or X Premium+ — no API key.", url: "https://accounts.x.ai/device", code: "XAI-7M3Q" },
-  { id: "openai-codex", title: "ChatGPT or Codex", pitch: "Attach a ChatGPT / Codex subscription.", url: "https://auth.openai.com/device", code: "OAI-2N8R" },
-  { id: "minimax-oauth", title: "MiniMax", pitch: "Sign in with MiniMax. No key paste.", url: "https://api.minimax.io/device", code: "MMX-9C1T" },
-  { id: "qwen-oauth", title: "Qwen Code", pitch: "Attach a Qwen Code subscription.", url: "https://chat.qwen.ai/device", code: "QWN-5H6V" },
+  { id: "nous", title: "Nous Portal", pitch: "One OAuth. Models and hosted tools on one bill.", featured: true },
+  { id: "xai-oauth", title: "xAI Grok", pitch: "Click the link. SuperGrok or X Premium+ — no API key." },
+  { id: "openai-codex", title: "ChatGPT or Codex", pitch: "Attach a ChatGPT / Codex subscription." },
+  { id: "minimax-oauth", title: "MiniMax", pitch: "Sign in with MiniMax. No key paste." },
+  { id: "qwen-oauth", title: "Qwen Code", pitch: "Attach a Qwen Code subscription." },
 ];
-/* Mock of GET /api/spaces/:name/models after the space has a live subscription. */
-const SUBSCRIPTION_CATALOG = {
-  nous: { source: "Nous Portal", default: "Hermes-4.3-36B", models: ["Hermes-4.3-36B", "Hermes-4-70B", "Grok 4.6", "Qwen3.7-Max"] },
-  "xai-oauth": { source: "SuperGrok", default: "grok-4.6", models: ["grok-4.6", "grok-4", "grok-3", "grok-3-fast"] },
-  "openai-codex": { source: "ChatGPT Plus", default: "gpt-5.2", models: ["gpt-5.2", "gpt-5.1-codex", "gpt-5.1"] },
-  "minimax-oauth": { source: "MiniMax", default: "MiniMax-M2.7", models: ["MiniMax-M2.7", "MiniMax-M1"] },
-  "qwen-oauth": { source: "Qwen Code", default: "qwen3.7-max", models: ["qwen3.7-max", "qwen3.6-35b"] },
-};
 function defaultCfg() {
   return {
     personality: "helpful",
@@ -505,33 +497,7 @@ function blankSpace(extra) {
     note: "",
   }, extra);
 }
-let spaces = [
-  blankSpace({
-    name: "gateway", hash: "db121", slug: "hermes-db121", url: urlFor("db121"),
-    owner: "lee", authentik: "hermes-db121", client: "hermes-db121-webapp",
-    pvc: "8.2 GiB", last: "2 min ago",
-    replicas: 1, cpu: "2", mem: "4Gi", image: "v1.0.4", created: "Dec 16",
-    size: "medium", diskCap: "20Gi",
-    procs: [
-      { id: "gw", kind: "gateway", name: "hermes serve", cpu: "18%", mem: "410 MiB", age: "2d" },
-      { id: "main", kind: "agent", name: "session · grok-4.6", cpu: "42%", mem: "1.1 GiB", age: "18m" },
-      { id: "sub-1", kind: "subagent", name: "codex review", cpu: "9%", mem: "220 MiB", age: "4m" },
-      { id: "cron", kind: "cron", name: "weekly review", cpu: "0%", mem: "64 MiB", age: "idle" },
-    ],
-    llm: { id: "xai-oauth", model: "grok-4.6", status: "connected", catalog: SUBSCRIPTION_CATALOG["xai-oauth"].models, source: "SuperGrok", loading: false },
-    note: "Your space. Ingress host is the hash only. Label Friday locally.",
-  }),
-  blankSpace({
-    name: "warm-2", hash: "66e4f", slug: "hermes-66e4f",
-    url: urlFor("66e4f"),
-    phase: "unclaimed",
-    authentik: "hermes-66e4f", client: "hermes-66e4f-webapp",
-    last: "idle",
-    replicas: 1, cpu: "1", mem: "2Gi", image: "v1.0.4", created: "pool",
-    size: "small", diskCap: "10Gi",
-    note: "Warm pool replica. Not assigned. Request space takes it.",
-  }),
-];
+let spaces = [];
 const WORKER_CLASSES = [
   { id: "inferge", title: "Inferge", job: "intake" },
   { id: "hamon", title: "Hamon", job: "watch" },
@@ -543,24 +509,14 @@ function blankWorker(extra) {
     name: "", title: "", klass: "tang", job: "board",
     phase: "stopped", replicas: 1, size: "small", cpu: "1", mem: "2Gi", disk: "10Gi",
     image: "nousresearch/hermes-agent:v1.0.4",
-    persist: true, board: "https://tang.dataknife.net",
-    project: "dk-raas/dkai/tang", env: "RSI_ROLE=worker",
-    concurrency: 2, schedule: "", model: "grok-4.6", timeout: "30m",
+    persist: true, board: "",
+    project: "", env: "",
+    concurrency: 2, schedule: "", model: "", timeout: "30m",
     last: "now", procs: [],
   }, extra);
 }
-let workers = [
-  blankWorker({ name: "inferge-1", title: "Inferge intake", klass: "inferge", job: "intake", phase: "running", size: "medium", cpu: "2", mem: "4Gi", disk: "20Gi", last: "2 min ago", procs: [
-    { id: "w", kind: "worker", name: "hermes serve", cpu: "22%", mem: "380 MiB", age: "2d" },
-    { id: "job", kind: "agent", name: "intake · grok-4.6", cpu: "31%", mem: "900 MiB", age: "12m" },
-  ] }),
-  blankWorker({ name: "hamon-1", title: "Hamon watch", klass: "hamon", job: "watch", phase: "running", last: "8 min ago", procs: [
-    { id: "w", kind: "worker", name: "hermes serve", cpu: "11%", mem: "240 MiB", age: "1d" },
-    { id: "job", kind: "agent", name: "watch · grok-4.6", cpu: "8%", mem: "180 MiB", age: "8m" },
-  ] }),
-  blankWorker({ name: "tang-1", title: "Tang RSI", klass: "tang", job: "board", phase: "stopped", replicas: 0, last: "idle" }),
-];
-let selectedWorker = "inferge-1";
+let workers = [];
+let selectedWorker = "";
 let fleetSetOpen = false;
 const SIZE_ORDER = ["small", "medium", "large"];
 let templates = {
@@ -569,9 +525,7 @@ let templates = {
   large: { cpu: "4", mem: "8Gi", disk: "40Gi" },
 };
 let hardTop = { cpu: "8", mem: "16Gi", disk: "80Gi" };
-let sizeReqs = [
-  { id: "r1", kind: "space", name: "gateway", from: "medium", to: "large", by: "lee", status: "pending" },
-];
+let sizeReqs = [];
 function numOf(v) { return parseFloat(String(v).replace(/[^\d.]/g, "")) || 0; }
 function sizeFits(id) {
   const t = templates[id];
@@ -598,6 +552,9 @@ function hydrate(s) {
   x.yaml = x.yaml || yamlFor(x);
   return x;
 }
+function hydrateWorker(w) {
+  return blankWorker(w);
+}
 async function apiJson(path, opt) {
   const r = await fetch(path, opt);
   const data = await r.json().catch(() => ({}));
@@ -607,7 +564,15 @@ async function apiJson(path, opt) {
 function applySpaces(data) {
   if (!Array.isArray(data)) throw new Error("bad");
   spaces = data.map(hydrate);
-  if (spaces.length && !spaces.some(s => s.name === selected)) selected = spaces[0].name;
+  const mineList = mine();
+  if (mineList.length && !mineList.some(s => s.name === selected)) selected = mineList[0].name;
+  if (!spaces.length) selected = "";
+}
+function applyWorkers(data) {
+  if (!Array.isArray(data)) throw new Error("bad");
+  workers = data.map(hydrateWorker);
+  if (workers.length && !workers.some(w => w.name === selectedWorker)) selectedWorker = workers[0].name;
+  if (!workers.length) selectedWorker = "";
 }
 function applySettings(st) {
   if (!st || typeof st !== "object") return;
@@ -620,13 +585,21 @@ async function loadSpaces() {
     const r = await fetch("/api/spaces");
     if (!r.ok) throw new Error(r.status);
     applySpaces(await r.json());
-    try { applySettings(await apiJson("/api/settings")); } catch (_) {}
-  } catch (e) { /* file:// or demo fallback */ }
+  } catch (e) {
+    spaces = [];
+    selected = "";
+  }
+  try { applySettings(await apiJson("/api/settings")); } catch (_) {}
+  try {
+    const wr = await fetch("/api/workers");
+    if (!wr.ok) throw new Error(wr.status);
+    applyWorkers(await wr.json());
+  } catch (_) { workers = []; selectedWorker = ""; }
 }
-let selected = "gateway";
+let selected = "";
 let auditFilter = "all";
 let auditTplOpen = false;
-let auditPick = "gateway";
+let auditPick = "";
 let oauthTimer = 0;
 let signedIn = true;
 const me = "lee";
@@ -664,7 +637,7 @@ function phaseDot(phase) {
   const p = ["running", "stopped", "unclaimed", "provisioning"].includes(phase) ? phase : "stopped";
   return `<i class="dot ${p}" title="${esc(p)}" aria-label="${esc(p)}"></i>`;
 }
-function mine() { return spaces.filter(s => s.owner === me); }
+function mine() { return spaces.filter(s => s.owner === me && s.kind !== "template"); }
 function provider(id) { return PROVIDERS.find(p => p.id === id); }
 function llmLabel(s) {
   if (!s.llm || !s.llm.id) return "not attached";
@@ -881,49 +854,38 @@ function attach(spaceName, providerId) {
   const s = spaces.find(x => x.name === spaceName);
   const p = provider(providerId);
   if (!s || !p || s.owner !== me) return;
+  const host = s.web || s.url;
   const el = $("oauth");
   el.classList.add("on");
   el.innerHTML = `
     <div class="sheet">
-      <h2 id="oauth-title">Attach ${p.title}</h2>
-      <p class="note" style="margin:0">Same as Desktop: this space’s Hermes starts the provider OAuth. Nous is a device code. xAI / ChatGPT are browser OAuth on the gateway (open Hermes Web if the code path is not offered).</p>
-      <div class="code">${p.code}</div>
+      <h2 id="oauth-title">Attach ${esc(p.title)}</h2>
+      <p class="note" style="margin:0">Director does not mint device codes. Open Hermes Web on this space and complete the provider sign-in there (same as Desktop).</p>
       <div class="actions" style="margin:0">
-        <button type="button" class="btn primary" data-open="${p.url}">Verification page</button>
-        <button type="button" class="btn" data-copy="${p.code}">Copy code</button>
+        <button type="button" class="btn primary" data-open="${esc(host)}">Open Hermes Web</button>
+        <button type="button" class="btn" data-copy="${esc(host)}">Copy machine URL</button>
       </div>
-      <div class="slug" id="oauth-wait">waiting for approval…</div>
-      <button type="button" class="btn" data-oauth-close="1">Cancel</button>
+      <div class="actions" style="margin:12px 0 0">
+        <button type="button" class="btn primary" data-attach-done="${esc(s.name)}" data-provider="${esc(p.id)}">I've attached</button>
+        <button type="button" class="btn" data-oauth-close="1">Cancel</button>
+      </div>
     </div>`;
-  window.open(p.url, "_blank", "noopener");
-  oauthTimer = setTimeout(() => {
-    s.llm = { id: p.id, model: "", status: "connected", catalog: [], source: "", loading: true };
-    s.yaml = yamlFor(s);
-    s.last = "just now";
-    const w = $("oauth-wait");
-    if (w) w.innerHTML = '<span class="st connected">connected</span> · loading catalog from subscription…';
-    toast(p.title + " attached · fetching models");
-    setTimeout(() => {
-      const cat = SUBSCRIPTION_CATALOG[p.id];
-      s.llm.loading = false;
-      s.llm.catalog = cat ? cat.models.slice() : [];
-      s.llm.source = cat ? cat.source : p.title;
-      s.llm.model = cat ? cat.default : "";
-      s.yaml = yamlFor(s);
-      closeOauth();
-      render();
-      toast("catalog from " + s.llm.source + " · " + s.llm.catalog.length + " models");
-    }, 700);
-  }, 1400);
+}
+function finishAttach(spaceName) {
+  closeOauth();
+  loadSpaces().then(() => {
+    const s = spaces.find(x => x.name === spaceName);
+    toast(s && s.llm && s.llm.model ? ("model · " + s.llm.model) : "open Hermes Web, attach, then refresh");
+    render();
+  }).catch(err => toast(String(err.message || err)));
 }
 function setDefault(spaceName, model) {
-  const s = spaces.find(x => x.name === spaceName);
-  if (!s || s.owner !== me || !s.llm.id) return;
-  s.llm.model = model;
-  s.yaml = yamlFor(s);
-  s.last = "just now";
-  toast("default model · " + model);
-  render();
+  apiJson("/api/spaces/" + encodeURIComponent(spaceName) + "/model", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model }),
+  }).then(data => { applySpaces(data); toast("default model · " + model); render(); })
+    .catch(err => toast(String(err.message || err)));
 }
 function saveCfg(spaceName, form) {
   const s = spaces.find(x => x.name === spaceName);
@@ -1117,7 +1079,11 @@ function series(seed, n, base, amp) {
   return out;
 }
 function spark(values) {
-  const w = 160, h = 36, max = Math.max(...values, 1);
+  const w = 160, h = 36;
+  if (!values.length) {
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark="[]"><text x="8" y="22" fill="currentColor" font-size="10" opacity=".55">no samples</text></svg>`;
+  }
+  const max = Math.max(...values, 1);
   const pts = values.map((v, i) => (i / (values.length - 1) * w).toFixed(1) + "," + (h - v / max * (h - 2)).toFixed(1)).join(" ");
   const fill = "0," + h + " " + pts + " " + w + "," + h;
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark='${JSON.stringify(values)}'><polygon points="${fill}" fill="currentColor" opacity=".18"/><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
@@ -1152,17 +1118,12 @@ function sizeControls(s, admin) {
 }
 function usageGraphs(obj) {
   const t = templates[obj.size] || templates.small;
-  const stopped = obj.phase === "stopped" || obj.phase === "unclaimed";
-  const cpu = stopped ? series(0, 24, 2, 1) : series(1.2, 24, 38, 18);
-  const mem = stopped ? series(0, 24, 4, 1) : series(2.1, 24, 52, 12);
-  const disk = stopped ? series(0, 24, 8, 1) : series(0.4, 24, 41, 4);
-  const net = stopped ? series(0, 24, 1, 1) : series(3.3, 24, 22, 14);
-  const diskNow = obj.pvc || (stopped ? "0" : obj.disk) || "0";
+  const u = obj.usage || {};
   return `<div class="usage">
-    ${usageCard("CPU", stopped ? "0.04" : "1.2", t.cpu + " cores", stopped ? 2 : 61, cpu, "%")}
-    ${usageCard("Memory", stopped ? "80 MiB" : "2.7 GiB", t.mem, stopped ? 4 : 68, mem, "GiB")}
-    ${usageCard("Disk", stopped ? "0" : diskNow, t.disk, stopped ? 0 : 41, disk, "GiB")}
-    ${usageCard("Network", stopped ? "0" : "12 Mbps", "1 Gbps", stopped ? 1 : 28, net, "Mbps")}
+    ${usageCard("CPU", u.cpu || "—", t.cpu + " cores", u.cpuPct || 0, [], "%")}
+    ${usageCard("Memory", u.mem || "—", t.mem, u.memPct || 0, [], "GiB")}
+    ${usageCard("Disk", "—", t.disk, 0, [], "GiB")}
+    ${usageCard("Network", "—", "1 Gbps", 0, [], "Mbps")}
   </div>`;
 }
 function procTable(owner, procs) {
@@ -1182,7 +1143,7 @@ function procTable(owner, procs) {
               <td>${p.kind === "gateway" || p.kind === "worker" ? "" : `<button type="button" class="btn icon" data-kill="${p.id}" data-owner="${owner}" aria-label="Stop ${p.name}">${ic.x}</button>`}</td>
             </tr>`).join("")}
           </tbody>
-        </table>` : `<p class="note" style="margin:0">No processes while stopped.</p>`}
+        </table>` : `<p class="note" style="margin:0">No process list from the cluster yet.</p>`}
       </div>
     </details>`;
 }
@@ -1443,20 +1404,15 @@ function createWorkerSheet() {
   el.innerHTML = `<div class="sheet wide"><h2 id="oauth-title">New worker</h2>${workerForm(blankWorker({ title: "Tang RSI" }), true)}</div>`;
 }
 function toggleWorker(name) {
-  const w = workers.find(x => x.name === name);
-  if (!w) return;
-  if (w.phase === "running") { w.phase = "stopped"; w.replicas = 0; }
-  else { w.phase = "running"; w.replicas = Math.max(1, w.replicas || 1); }
-  w.last = "just now";
-  toast(w.phase);
-  render();
+  apiJson("/api/workers/" + encodeURIComponent(name) + "/toggle", { method: "POST" })
+    .then(data => { applyWorkers(data); toast(name + " updated"); render(); })
+    .catch(err => toast(String(err.message || err)));
 }
 function deleteWorker(name) {
   closeOauth();
-  workers = workers.filter(x => x.name !== name);
-  if (selectedWorker === name) selectedWorker = (workers[0] || {}).name || "";
-  toast("deleted");
-  render();
+  apiJson("/api/workers/" + encodeURIComponent(name), { method: "DELETE" })
+    .then(data => { applyWorkers(data); toast("deleted"); render(); })
+    .catch(err => toast(String(err.message || err)));
 }
 function inspectWorker(w) {
   const stopped = w.phase === "stopped";
@@ -1515,7 +1471,7 @@ function renderFleet() {
             <div class="n">${phaseDot(x.phase)}${x.title}</div>
           </button>`).join("") || '<div class="empty">No workers. Spin one.</div>'}
       </div>
-      <div class="inspect">${w ? inspectWorker(w) : '<p class="note">Spin a Tang RSI worker. Unattended Hermes — no Desktop.</p>'}</div>
+      <div class="inspect">${w ? inspectWorker(w) : '<p class="note">No fleet workers on this cluster yet. Spin clones the gateway STS with no Ingress. Unattended Hermes — no Desktop.</p>'}</div>
     </div>`;
 }
 function render() {
@@ -1541,7 +1497,7 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-rep]");
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-rep]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
     return;
@@ -1567,11 +1523,13 @@ document.body.addEventListener("click", (e) => {
     const w = workers.find(x => x.name === t.dataset.rep);
     const d = Number(t.dataset.delta);
     if (w && d) {
-      w.replicas = Math.max(0, Math.min(8, (w.replicas || 0) + d));
-      if (w.replicas === 0) w.phase = "stopped";
-      else if (w.phase === "stopped") w.phase = "running";
-      toast(w.replicas + " replicas");
-      render();
+      const next = Math.max(0, Math.min(8, (w.replicas || 0) + d));
+      apiJson("/api/workers/" + encodeURIComponent(w.name) + "/replicas", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ replicas: next }),
+      }).then(data => { applyWorkers(data); toast(next + " replicas"); render(); })
+        .catch(err => toast(String(err.message || err)));
     }
   }
   else if (t.dataset.kill) {
@@ -1645,6 +1603,7 @@ document.body.addEventListener("click", (e) => {
   }
   else if (t.dataset.delete) confirmDelete(t.dataset.kind || "space", t.dataset.delete);
   else if (t.dataset.attach) attach(selected, t.dataset.attach);
+  else if (t.dataset.attachDone) finishAttach(t.dataset.attachDone, t.dataset.provider);
   else if (t.dataset.oauthClose) closeOauth();
   else if (t.dataset.deeplink) { window.location.href = t.dataset.deeplink; toast("opening Desktop"); }
 });
@@ -1696,18 +1655,38 @@ document.body.addEventListener("submit", (e) => {
         .catch(err => toast(String(err.message || err)));
       return;
     }
-    if (w && applySize(w, form.size.value)) { toast("size " + w.size); render(); }
+    if (w) {
+      apiJson("/api/workers/" + encodeURIComponent(w.name) + "/size", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ size: form.size.value }),
+      }).then(data => { applyWorkers(data); toast("size " + form.size.value); render(); })
+        .catch(err => toast(String(err.message || err)));
+    }
     return;
   }
   if (form.hasAttribute("data-worker-new")) {
-    const n = workers.length + 1;
-    const w = blankWorker({ name: "worker-" + n, phase: "running" });
-    if (!readWorkerForm(form, w)) return;
-    workers.push(w);
-    selectedWorker = w.name;
-    closeOauth();
-    toast("worker running");
-    render();
+    const fd = new FormData(form);
+    apiJson("/api/workers", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: fd.get("title") || "",
+        klass: fd.get("klass") || "",
+        job: fd.get("job") || "",
+        size: fd.get("size") || "small",
+        schedule: fd.get("schedule") || "",
+        board: fd.get("board") || "",
+        project: fd.get("project") || "",
+        model: fd.get("model") || "",
+        replicas: Number(fd.get("replicas") || 1),
+      }),
+    }).then(data => {
+      applyWorkers(data);
+      closeOauth();
+      toast("worker running");
+      render();
+    }).catch(err => toast(String(err.message || err)));
     return;
   }
   const w = workers.find(x => x.name === form.dataset.worker);

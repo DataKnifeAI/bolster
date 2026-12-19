@@ -59,6 +59,12 @@ operator ensures Authentik (`hermes-<hash>-webapp`) and pins
 human-proven. Delete removes that ConfigMap. Overlay STS `gateway` is the clone template (`replicas:
 0`); overlay does not publish a Slice 0 Ingress. GitLab `deploy-gateway`
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
+Spaces tab hides the clone template (`kind: template`). Audit still lists it.
+Models attach is Hermes Web on that space; director reads `model.provider` /
+`model.default` from `{name}-config` and can PUT the default. Usage CPU/memory
+come from metrics-server (`metrics.k8s.io`) when the operator Role can list
+them; disk used and process list are not available yet. Fleet workers are
+StatefulSets labeled `bolster.dataknife.ai/worker` (no Ingress, no Authentik).
 
 Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**
 (monitor glyph), labels on hover. Official girl mark is the same for both
