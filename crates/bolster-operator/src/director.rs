@@ -2084,8 +2084,12 @@ mod tests {
         let ci = include_str!("../../../.gitlab-ci.yml");
         assert!(!ci.contains("delete ingress gateway"));
         assert!(!ci.contains("rollout status statefulset/gateway"));
+        assert!(!ci.contains("kubectl kustomize deploy/nprd-apps"));
         assert!(ci.contains("rollout status deployment/bolster-operator"));
         assert!(ci.contains("bolster.dataknife.net/api/health"));
+        let gh = include_str!("../../../.github/workflows/ci.yml");
+        assert!(gh.contains("grep -q 'kind: NetworkPolicy'"));
+        assert!(gh.contains("needs.manifests.result == 'success'"));
         let deploy_rbac = include_str!("../../../deploy/nprd-apps/ci-rbac.yaml");
         assert!(deploy_rbac.contains("resources: [\"ingresses\"]"));
         assert!(deploy_rbac.contains(

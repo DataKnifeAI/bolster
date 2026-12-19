@@ -58,16 +58,23 @@ jobs:
           sudo apt-get install -y -qq kubectl
           kubectl kustomize deploy/nprd-apps >/tmp/bolster-nprd.yaml
           grep -q 'kind: StatefulSet' /tmp/bolster-nprd.yaml
+          echo "StatefulSet"
           grep -q 'kind: Certificate' /tmp/bolster-nprd.yaml
+          echo "Certificate"
+          grep -q 'kind: NetworkPolicy' /tmp/bolster-nprd.yaml
+          echo "NetworkPolicy"
           grep -q 'name: bolster-operator' /tmp/bolster-nprd.yaml
+          echo "bolster-operator"
           if grep -q 'host: hermes.dataknife.net' /tmp/bolster-nprd.yaml; then
             echo "overlay must not publish apex hermes.dataknife.net"
             exit 1
           fi
+          echo "no apex hermes.dataknife.net"
           if grep -Eq 'kind:[[:space:]]*(HermesAgent|HelmChart)' /tmp/bolster-nprd.yaml; then
             echo "Slice 0 must not emit HermesAgent or HelmChart"
             exit 1
           fi
+          echo "no HermesAgent/HelmChart"
 
   push-to-gitlab:
     name: Push to GitLab
