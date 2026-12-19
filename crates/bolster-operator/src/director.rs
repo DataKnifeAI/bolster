@@ -593,7 +593,7 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let agent = app.agent(&name);
     let public_url = space_public_url(agent);
     let mut yaml = space_config_yaml(src, &public_url);
-    yaml = maybe_pin_oauth(app, agent, &public_url, yaml).await?;
+    yaml = maybe_pin_oauth(app, agent, &public_url, yaml).await;
     let cm_name = space_config_name(&name);
     let body = clone_sts(&gateway, &app.namespace, &name, &app.owner, &cm_name)?;
     cm_api
@@ -848,25 +848,36 @@ fn inject_self_hosted_oauth(yaml: &str, oauth: &crate::authentik::DashboardOauth
     }
 }
 
-async fn maybe_pin_oauth(
-    app: &App,
-    agent: AgentRef<'_>,
-    public_url: &str,
-    yaml: String,
-) -> anyhow::Result<String> {
+async fn maybe_pin_oauth(app: &App, agent: AgentRef<'_>, public_url: &str, yaml: String) -> String {
     if !authentik_token_present() {
         tracing::warn!(
             space = %agent.name,
             "AUTHENTIK_TOKEN unset; space stays session-token until secret bolster-authentik exists"
         );
-        return Ok(yaml);
+        return yaml;
     }
-    let issuer_base = authentik_url()?;
-    let ensured = crate::authentik::ensure_space(agent, public_url, &oidc_users(app)).await?;
-    Ok(inject_self_hosted_oauth(
-        &yaml,
-        &ensured.dashboard_oauth(&issuer_base),
-    ))
+    let issuer_base = match authentik_url() {
+        Ok(u) => u,
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                space = %agent.name,
+                "AUTHENTIK_URL missing; space stays session-token until reconcile"
+            );
+            return yaml;
+        }
+    };
+    match crate::authentik::ensure_space(agent, public_url, &oidc_users(app)).await {
+        Ok(ensured) => inject_self_hosted_oauth(&yaml, &ensured.dashboard_oauth(&issuer_base)),
+        Err(err) => {
+            tracing::warn!(
+                error = %err,
+                space = %agent.name,
+                "Authentik ensure failed; space stays session-token until reconcile"
+            );
+            yaml
+        }
+    }
 }
 
 fn space_service(namespace: &str, name: &str) -> Value {

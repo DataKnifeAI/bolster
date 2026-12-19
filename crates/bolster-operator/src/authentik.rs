@@ -596,7 +596,7 @@ pub async fn ensure_space(
     let taken = occupancy_from_slugs(&slugs, &[chosen.as_str(), five.as_str(), sixteen.as_str()]);
     let desired = spec
         .desired_oidc(agent, &taken)?
-        .expect("oidc mode always yields a desired client");
+        .ok_or(Error::NotFound("oidc desired client"))?;
     client.ensure(&desired).await
 }
 

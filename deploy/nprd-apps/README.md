@@ -87,8 +87,9 @@ URL is the space hash host from director Hermes Web
 (`https://<hash>.hermes.dataknife.net`). The operator ensures Authentik OIDC for
 that hash (`hermes-<hash>`) when Request space runs, and reconciles extra spaces
 missing oauth. If secret `bolster-authentik` is missing, Request space still
-succeeds as session-token; extra-space reconcile pins oauth later. Session token
-still works as fallback.
+succeeds as session-token (missing secret, missing AUTHENTIK_URL, or Authentik
+outage); extra-space reconcile pins oauth later. Session token still works as
+fallback.
 Bolster does not write `gateway-connections.json`. Keep **This device** as
 Primary until you switch.
 
