@@ -46,6 +46,10 @@ mod tests {
         assert!(HTML.contains("function signin()"));
         assert!(HTML.contains("Authentik"));
         assert!(HTML.contains("fetch(\"/api/spaces\")"));
+        assert!(HTML.contains("fetch(\"/api/workers\")"));
+        assert!(HTML.contains("let spaces = []"));
+        assert!(!HTML.contains("NOUS-4K2P"));
+        assert!(!HTML.contains("inferge-1"));
         assert!(!HTML.contains("throw new Error(\"empty\")"));
         assert!(HTML.contains("method: \"DELETE\""));
         assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(name) + \"/toggle\""));

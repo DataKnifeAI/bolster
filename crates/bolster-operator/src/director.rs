@@ -22,16 +22,20 @@ use bolster_crd::{
 use k8s_openapi::api::apps::v1::StatefulSet;
 use k8s_openapi::api::core::v1::{ConfigMap, PersistentVolumeClaim, Service};
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
-use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
+use kube::api::{
+    ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
+};
 use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::spaces::{
-    container_resources, default_settings, image_tag, is_hermes_gateway_sts, next_space_name,
-    pvc_name, requests_for, size_fits, size_from_limits, space_config_name, Settings, SizeReq,
-    GATEWAY_APP, GATEWAY_CONFIG_CM, OWNER_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME,
-    SPACE_LABEL, SPACE_TLS_SECRET,
+    container_resources, default_settings, image_tag, is_hermes_gateway_sts, is_worker_sts, llm_id,
+    next_space_name, next_worker_name, parse_model, pvc_name, requests_for, set_model_default,
+    size_fits, size_from_limits, space_config_name, sts_name_from_pod, Settings, SizeReq,
+    BOARD_ANNOTATION, CLASS_ANNOTATION, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
+    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
+    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 
 const HTML: &str = include_str!("../../../web/director.html");
@@ -73,6 +77,88 @@ struct SpaceView {
     size: String,
     image: String,
     created: String,
+    kind: String,
+    llm: LlmView,
+    usage: UsageView,
+    procs: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct LlmView {
+    id: String,
+    model: String,
+    status: String,
+    catalog: Vec<String>,
+    source: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct UsageView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mem: Option<String>,
+    #[serde(rename = "cpuPct", skip_serializing_if = "Option::is_none")]
+    cpu_pct: Option<u8>,
+    #[serde(rename = "memPct", skip_serializing_if = "Option::is_none")]
+    mem_pct: Option<u8>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct WorkerView {
+    name: String,
+    title: String,
+    klass: String,
+    job: String,
+    phase: String,
+    replicas: i32,
+    size: String,
+    cpu: String,
+    mem: String,
+    disk: String,
+    image: String,
+    persist: bool,
+    board: String,
+    project: String,
+    schedule: String,
+    model: String,
+    last: String,
+    owner: String,
+    procs: Vec<Value>,
+    usage: UsageView,
+}
+
+#[derive(Deserialize)]
+struct ModelBody {
+    #[serde(default)]
+    model: String,
+}
+
+#[derive(Clone, Deserialize)]
+struct WorkerBody {
+    #[serde(default)]
+    klass: String,
+    #[serde(default)]
+    job: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    size: String,
+    #[serde(default)]
+    schedule: String,
+    #[serde(default)]
+    board: String,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    replicas: Option<i32>,
+}
+
+#[derive(Deserialize)]
+struct ReplicasBody {
+    replicas: i32,
 }
 
 #[derive(Deserialize)]
@@ -137,6 +223,12 @@ fn router(app: App) -> Router {
         .route("/api/spaces/{name}/toggle", post(toggle_space))
         .route("/api/spaces/{name}/size", post(apply_size))
         .route("/api/spaces/{name}/size-request", post(request_size))
+        .route("/api/spaces/{name}/model", axum::routing::put(put_model))
+        .route("/api/workers", get(list_workers).post(spin_worker))
+        .route("/api/workers/{name}", delete(delete_worker))
+        .route("/api/workers/{name}/toggle", post(toggle_worker))
+        .route("/api/workers/{name}/replicas", post(set_worker_replicas))
+        .route("/api/workers/{name}/size", post(apply_worker_size))
         .route("/api/size-requests/{id}/approve", post(approve_size))
         .route("/api/size-requests/{id}/deny", post(deny_size))
         .layer(middleware::from_fn_with_state(state.clone(), require_lan))
@@ -389,14 +481,109 @@ async fn kube(app: &App) -> anyhow::Result<Client> {
         .ok_or_else(|| anyhow::anyhow!("kube client unavailable"))
 }
 
+async fn list_workers(State(app): State<Arc<App>>) -> Response {
+    match load_workers(&app).await {
+        Ok(workers) => Json(workers).into_response(),
+        Err(err) => {
+            tracing::error!(error = %err, "list workers");
+            fail(StatusCode::INTERNAL_SERVER_ERROR, err)
+        }
+    }
+}
+
+async fn spin_worker(State(app): State<Arc<App>>, Json(body): Json<WorkerBody>) -> Response {
+    match create_worker(&app, &body).await {
+        Ok(workers) => Json(workers).into_response(),
+        Err(err) => {
+            tracing::error!(error = %err, "spin worker");
+            fail(StatusCode::BAD_GATEWAY, err)
+        }
+    }
+}
+
+async fn toggle_worker(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+    match toggle_named(&app, &name, true).await {
+        Ok(_) => match load_workers(&app).await {
+            Ok(w) => Json(w).into_response(),
+            Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+        },
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn delete_worker(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+    match remove_worker(&app, &name).await {
+        Ok(w) => Json(w).into_response(),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn set_worker_replicas(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<ReplicasBody>,
+) -> Response {
+    match patch_replicas(&app, &name, body.replicas, true).await {
+        Ok(_) => match load_workers(&app).await {
+            Ok(w) => Json(w).into_response(),
+            Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+        },
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn apply_worker_size(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<SizeBody>,
+) -> Response {
+    let size = if body.size.is_empty() {
+        body.to
+    } else {
+        body.size
+    };
+    match set_size(&app, &name, &size).await {
+        Ok(_) => match load_workers(&app).await {
+            Ok(w) => Json(w).into_response(),
+            Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+        },
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn put_model(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<ModelBody>,
+) -> Response {
+    match patch_model(&app, &name, &body.model).await {
+        Ok(spaces) => spaces_ok(spaces),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
 async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
-    let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client, &app.namespace);
+    let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &app.namespace);
+    let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
+    let usage = load_pod_usage(&client, &app.namespace).await;
+    let cms = match cm_api.list(&ListParams::default()).await {
+        Ok(list) => list.items,
+        Err(_) => Vec::new(),
+    };
+    let mut yaml_by_cm = std::collections::BTreeMap::new();
+    for cm in cms {
+        if let Some(name) = cm.metadata.name.clone() {
+            if let Some(y) = cm.data.as_ref().and_then(|d| d.get("config.yaml")).cloned() {
+                yaml_by_cm.insert(name, y);
+            }
+        }
+    }
     let list = sts_api.list(&ListParams::default()).await?;
     let mut out = Vec::new();
     for item in list {
-        if !is_hermes_gateway_sts(&item) {
+        if is_worker_sts(&item) || !is_hermes_gateway_sts(&item) {
             continue;
         }
         let name = item.metadata.name.clone().unwrap_or_default();
@@ -458,6 +645,13 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             .unwrap_or_else(|| "—".into());
         let last = if replicas <= 0 { "stopped" } else { "live" };
         let url = space_public_url(agent);
+        let yaml = yaml_by_cm
+            .get(&space_config_name(&name))
+            .cloned()
+            .unwrap_or_default();
+        let llm = llm_from_yaml(&yaml);
+        let mut u = usage.get(&name).cloned().unwrap_or_default();
+        fill_usage_pct(&mut u, &cpu, &mem);
         out.push(SpaceView {
             url: url.clone(),
             web: url,
@@ -475,6 +669,14 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             size,
             image: image_tag(&item),
             created,
+            kind: if name == SLICE0_NAME {
+                "template".into()
+            } else {
+                "space".into()
+            },
+            llm,
+            usage: u,
+            procs: Vec::new(),
             name,
             hash,
             slug,
@@ -498,10 +700,23 @@ fn toggle_replicas(name: &str, replicas: i32) -> anyhow::Result<i32> {
 }
 
 async fn toggle(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
+    toggle_named(app, name, false).await?;
+    load_spaces(app).await
+}
+
+async fn toggle_named(app: &App, name: &str, worker: bool) -> anyhow::Result<()> {
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
     let item = sts_api.get(name).await?;
     anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    anyhow::ensure!(
+        is_worker_sts(&item) == worker,
+        if worker {
+            "{name} is not a fleet worker"
+        } else {
+            "{name} is a fleet worker"
+        }
+    );
     let replicas = item.spec.as_ref().and_then(|s| s.replicas).unwrap_or(0);
     let dest = toggle_replicas(name, replicas)?;
     sts_api
@@ -511,7 +726,28 @@ async fn toggle(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
             &Patch::Merge(json!({ "spec": { "replicas": dest } })),
         )
         .await?;
-    load_spaces(app).await
+    Ok(())
+}
+
+async fn patch_replicas(app: &App, name: &str, dest: i32, worker: bool) -> anyhow::Result<()> {
+    anyhow::ensure!((0..=8).contains(&dest), "replicas must be 0..=8");
+    anyhow::ensure!(
+        name != SLICE0_NAME || dest != 0,
+        "cannot stop Slice 0 gateway"
+    );
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    anyhow::ensure!(is_worker_sts(&item) == worker, "{name} kind mismatch");
+    sts_api
+        .patch(
+            name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "spec": { "replicas": dest } })),
+        )
+        .await?;
+    Ok(())
 }
 
 async fn remove_space(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
@@ -523,6 +759,7 @@ async fn remove_space(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let item = sts_api.get(name).await?;
     anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    anyhow::ensure!(!is_worker_sts(&item), "{name} is a fleet worker");
     let dp = DeleteParams::default();
     require_gone(sts_api.delete(name, &dp).await)?;
     let svc: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
@@ -684,6 +921,458 @@ fn pin_config_volume(sts: &mut Value, config_cm: &str) -> anyhow::Result<()> {
         "gateway STS has no ConfigMap volume to pin off {GATEWAY_CONFIG_CM}"
     );
     Ok(())
+}
+
+fn relabel_worker(sts: &mut Value, name: &str, klass: &str, job: &str, title: &str) {
+    if let Some(labels) = sts["metadata"]["labels"].as_object_mut() {
+        labels.remove(SPACE_LABEL);
+        labels.insert(WORKER_LABEL.to_string(), json!(name));
+    }
+    if let Some(ann) = sts["metadata"]["annotations"].as_object_mut() {
+        ann.insert(CLASS_ANNOTATION.to_string(), json!(klass));
+        ann.insert(JOB_ANNOTATION.to_string(), json!(job));
+        ann.insert(TITLE_ANNOTATION.to_string(), json!(title));
+    }
+    if let Some(sel) = sts["spec"]["selector"]["matchLabels"].as_object_mut() {
+        sel.remove(SPACE_LABEL);
+        sel.insert(WORKER_LABEL.to_string(), json!(name));
+    }
+    if let Some(labels) = sts["spec"]["template"]["metadata"]["labels"].as_object_mut() {
+        labels.remove(SPACE_LABEL);
+        labels.insert(WORKER_LABEL.to_string(), json!(name));
+    }
+}
+
+fn clone_worker_sts(
+    src: &StatefulSet,
+    namespace: &str,
+    name: &str,
+    owner: &str,
+    config_cm: &str,
+    body: &WorkerBody,
+) -> anyhow::Result<StatefulSet> {
+    let mut sts = serde_json::to_value(clone_sts(src, namespace, name, owner, config_cm)?)?;
+    relabel_worker(
+        &mut sts,
+        name,
+        body.klass.trim(),
+        body.job.trim(),
+        body.title.trim(),
+    );
+    Ok(serde_json::from_value(sts)?)
+}
+
+fn worker_config_cm(namespace: &str, name: &str, yaml: &str) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": space_config_name(name),
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/name": GATEWAY_APP,
+                "app.kubernetes.io/part-of": "bolster",
+                WORKER_LABEL: name,
+            }
+        },
+        "data": { "config.yaml": yaml }
+    })
+}
+
+fn worker_service(namespace: &str, name: &str) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/name": GATEWAY_APP,
+                "app.kubernetes.io/part-of": "bolster",
+                WORKER_LABEL: name,
+            }
+        },
+        "spec": {
+            "selector": {
+                "app.kubernetes.io/name": GATEWAY_APP,
+                WORKER_LABEL: name,
+            },
+            "ports": [{
+                "name": "webapp",
+                "port": 9120,
+                "targetPort": "webapp",
+            }]
+        }
+    })
+}
+
+fn llm_from_yaml(yaml: &str) -> LlmView {
+    let (provider, default) = parse_model(yaml);
+    if provider.is_empty() && default.is_empty() {
+        return LlmView::default();
+    }
+    let id = llm_id(&provider);
+    let catalog = if default.is_empty() {
+        Vec::new()
+    } else {
+        vec![default.clone()]
+    };
+    LlmView {
+        status: if default.is_empty() {
+            "disconnected".into()
+        } else {
+            "connected".into()
+        },
+        source: if yaml.is_empty() {
+            String::new()
+        } else {
+            "config.yaml".into()
+        },
+        id,
+        model: default,
+        catalog,
+    }
+}
+
+fn fill_usage_pct(u: &mut UsageView, cpu_limit: &str, mem_limit: &str) {
+    if let Some(cpu) = &u.cpu {
+        let used = crate::spaces::cpu_millis(cpu);
+        let lim = crate::spaces::cpu_millis(cpu_limit);
+        if let Some(pct) = used.checked_mul(100).and_then(|n| n.checked_div(lim)) {
+            u.cpu_pct = Some(pct.min(100) as u8);
+        }
+    }
+    if let Some(mem) = &u.mem {
+        let used = crate::spaces::mem_mi(mem);
+        let lim = crate::spaces::mem_mi(mem_limit);
+        if let Some(pct) = used.checked_mul(100).and_then(|n| n.checked_div(lim)) {
+            u.mem_pct = Some(pct.min(100) as u8);
+        }
+    }
+}
+
+fn pod_metrics_resource() -> ApiResource {
+    ApiResource {
+        group: "metrics.k8s.io".into(),
+        version: "v1beta1".into(),
+        api_version: "metrics.k8s.io/v1beta1".into(),
+        kind: "PodMetrics".into(),
+        plural: "pods".into(),
+    }
+}
+
+async fn load_pod_usage(
+    client: &Client,
+    ns: &str,
+) -> std::collections::BTreeMap<String, UsageView> {
+    let api: Api<DynamicObject> = Api::namespaced_with(client.clone(), ns, &pod_metrics_resource());
+    let Ok(list) = api.list(&ListParams::default()).await else {
+        return std::collections::BTreeMap::new();
+    };
+    let mut out = std::collections::BTreeMap::new();
+    for item in list {
+        let pod = item.metadata.name.clone().unwrap_or_default();
+        let sts = sts_name_from_pod(&pod).to_string();
+        let mut cpu_m = 0u64;
+        let mut mem_mi = 0u64;
+        if let Some(containers) = item.data.get("containers").and_then(|c| c.as_array()) {
+            for c in containers {
+                if let Some(usage) = c.get("usage") {
+                    if let Some(cpu) = usage.get("cpu").and_then(|v| v.as_str()) {
+                        cpu_m = cpu_m.saturating_add(crate::spaces::cpu_millis(cpu));
+                    }
+                    if let Some(mem) = usage.get("memory").and_then(|v| v.as_str()) {
+                        mem_mi = mem_mi.saturating_add(crate::spaces::mem_mi(mem));
+                    }
+                }
+            }
+        }
+        if cpu_m == 0 && mem_mi == 0 {
+            continue;
+        }
+        out.insert(
+            sts,
+            UsageView {
+                cpu: Some(format!("{cpu_m}m")),
+                mem: Some(format!("{mem_mi}Mi")),
+                cpu_pct: None,
+                mem_pct: None,
+            },
+        );
+    }
+    out
+}
+
+fn ann<'a>(item: &'a StatefulSet, key: &str) -> &'a str {
+    item.metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(key))
+        .map(|s| s.as_str())
+        .unwrap_or("")
+}
+
+async fn load_workers(app: &App) -> anyhow::Result<Vec<WorkerView>> {
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &app.namespace);
+    let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
+    let usage = load_pod_usage(&client, &app.namespace).await;
+    let list = sts_api.list(&ListParams::default()).await?;
+    let mut out = Vec::new();
+    for item in list {
+        if !is_worker_sts(&item) {
+            continue;
+        }
+        let name = item.metadata.name.clone().unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        let replicas = item.spec.as_ref().and_then(|s| s.replicas).unwrap_or(0);
+        let ready = item
+            .status
+            .as_ref()
+            .and_then(|s| s.ready_replicas)
+            .unwrap_or(0);
+        let phase = if replicas <= 0 {
+            "stopped"
+        } else if ready > 0 {
+            "running"
+        } else {
+            "provisioning"
+        };
+        let (cpu, mem, _) = container_resources(&item);
+        let size = item
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|a| a.get(SIZE_ANNOTATION).cloned())
+            .filter(|s| matches!(s.as_str(), "small" | "medium" | "large"))
+            .unwrap_or_else(|| size_from_limits(&cpu, &mem).into());
+        let disk = match pvc_api.get(&pvc_name(&name)).await {
+            Ok(pvc) => pvc
+                .spec
+                .and_then(|s| s.resources)
+                .and_then(|r| r.requests)
+                .and_then(|m| m.get("storage").cloned())
+                .map(|q| q.0)
+                .unwrap_or_else(|| "10Gi".into()),
+            Err(_) => "10Gi".into(),
+        };
+        let yaml = match cm_api.get(&space_config_name(&name)).await {
+            Ok(cm) => cm
+                .data
+                .and_then(|d| d.get("config.yaml").cloned())
+                .unwrap_or_default(),
+            Err(_) => String::new(),
+        };
+        let llm = llm_from_yaml(&yaml);
+        let mut u = usage.get(&name).cloned().unwrap_or_default();
+        fill_usage_pct(&mut u, &cpu, &mem);
+        let title = ann(&item, TITLE_ANNOTATION);
+        out.push(WorkerView {
+            title: if title.is_empty() {
+                name.clone()
+            } else {
+                title.into()
+            },
+            klass: ann(&item, CLASS_ANNOTATION).into(),
+            job: ann(&item, JOB_ANNOTATION).into(),
+            board: ann(&item, BOARD_ANNOTATION).into(),
+            project: ann(&item, PROJECT_ANNOTATION).into(),
+            schedule: ann(&item, SCHEDULE_ANNOTATION).into(),
+            model: llm.model,
+            persist: true,
+            image: image_tag(&item),
+            last: if replicas <= 0 { "stopped" } else { "live" }.into(),
+            owner: item
+                .metadata
+                .annotations
+                .as_ref()
+                .and_then(|a| a.get(OWNER_ANNOTATION).cloned())
+                .unwrap_or_else(|| app.owner.clone()),
+            procs: Vec::new(),
+            usage: u,
+            name,
+            phase: phase.into(),
+            replicas,
+            size,
+            cpu,
+            mem,
+            disk,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
+async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<WorkerView>> {
+    let klass = body.klass.trim();
+    anyhow::ensure!(
+        !klass.is_empty() && klass.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'),
+        "invalid class"
+    );
+    let job = if body.job.trim().is_empty() {
+        "task"
+    } else {
+        body.job.trim()
+    };
+    let title = if body.title.trim().is_empty() {
+        klass
+    } else {
+        body.title.trim()
+    };
+    let size = if body.size.is_empty() {
+        "small"
+    } else {
+        body.size.as_str()
+    };
+    let settings = load_settings(app).await?;
+    anyhow::ensure!(size_fits(&settings, size), "{size} over hard top");
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let gateway = sts_api.get(SLICE0_NAME).await?;
+    anyhow::ensure!(
+        is_hermes_gateway_sts(&gateway),
+        "gateway STS is not a Hermes space"
+    );
+    let existing = load_workers(app).await?;
+    let names: Vec<String> = existing.iter().map(|w| w.name.clone()).collect();
+    let name = next_worker_name(&names);
+    let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
+    let gateway_cm = cm_api.get(GATEWAY_CONFIG_CM).await?;
+    let src = gateway_cm
+        .data
+        .as_ref()
+        .and_then(|d| d.get("config.yaml"))
+        .ok_or_else(|| anyhow::anyhow!("{GATEWAY_CONFIG_CM} missing config.yaml"))?;
+    let public_url = format!("http://{name}.{}.svc:9120", app.namespace);
+    let mut yaml = space_config_yaml(src, &public_url);
+    if !body.model.trim().is_empty() {
+        yaml = set_model_default(&yaml, body.model.trim());
+    }
+    let cm_name = space_config_name(&name);
+    let mut stamp = body.clone();
+    stamp.klass = klass.into();
+    stamp.job = job.into();
+    stamp.title = title.into();
+    let mut body_sts = clone_worker_sts(
+        &gateway,
+        &app.namespace,
+        &name,
+        &app.owner,
+        &cm_name,
+        &stamp,
+    )?;
+    let mut v = serde_json::to_value(&body_sts)?;
+    if let Some(ann) = v["metadata"]["annotations"].as_object_mut() {
+        ann.insert(SIZE_ANNOTATION.to_string(), json!(size));
+        if !body.schedule.trim().is_empty() {
+            ann.insert(SCHEDULE_ANNOTATION.to_string(), json!(body.schedule.trim()));
+        }
+        if !body.board.trim().is_empty() {
+            ann.insert(BOARD_ANNOTATION.to_string(), json!(body.board.trim()));
+        }
+        if !body.project.trim().is_empty() {
+            ann.insert(PROJECT_ANNOTATION.to_string(), json!(body.project.trim()));
+        }
+    }
+    let tpl = settings.templates.get(size).cloned();
+    if let Some(tpl) = tpl {
+        let (req_cpu, req_mem) = requests_for(size);
+        let (_, _, cname) = container_resources(&body_sts);
+        v["spec"]["template"]["spec"]["containers"][0]["name"] = json!(cname);
+        v["spec"]["template"]["spec"]["containers"][0]["resources"] = json!({
+            "limits": { "cpu": tpl.cpu, "memory": tpl.mem },
+            "requests": { "cpu": req_cpu, "memory": req_mem }
+        });
+    }
+    if let Some(r) = body.replicas {
+        anyhow::ensure!((1..=8).contains(&r), "replicas must be 1..=8");
+        v["spec"]["replicas"] = json!(r);
+    }
+    body_sts = serde_json::from_value(v)?;
+    cm_api
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(worker_config_cm(&app.namespace, &name, &yaml))?,
+        )
+        .await?;
+    let dp = DeleteParams::default();
+    if let Err(err) = sts_api.create(&PostParams::default(), &body_sts).await {
+        warn_unless_gone("configmap", &cm_name, cm_api.delete(&cm_name, &dp).await);
+        return Err(err.into());
+    }
+    let svc: Api<Service> = Api::namespaced(client, &app.namespace);
+    if let Err(err) = svc
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(worker_service(&app.namespace, &name))?,
+        )
+        .await
+    {
+        warn_unless_gone("statefulset", &name, sts_api.delete(&name, &dp).await);
+        warn_unless_gone("configmap", &cm_name, cm_api.delete(&cm_name, &dp).await);
+        return Err(err.into());
+    }
+    load_workers(app).await
+}
+
+async fn remove_worker(app: &App, name: &str) -> anyhow::Result<Vec<WorkerView>> {
+    anyhow::ensure!(
+        name != SLICE0_NAME && name != DIRECTOR_SERVICE_NAME,
+        "cannot delete Slice 0 gateway"
+    );
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_worker_sts(&item), "{name} is not a fleet worker");
+    let dp = DeleteParams::default();
+    require_gone(sts_api.delete(name, &dp).await)?;
+    let svc: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
+    warn_unless_gone("service", name, svc.delete(name, &dp).await);
+    let cm: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
+    let cm_name = space_config_name(name);
+    warn_unless_gone("configmap", &cm_name, cm.delete(&cm_name, &dp).await);
+    let pvc: Api<PersistentVolumeClaim> = Api::namespaced(client, &app.namespace);
+    warn_unless_gone(
+        "pvc",
+        &pvc_name(name),
+        pvc.delete(&pvc_name(name), &dp).await,
+    );
+    load_workers(app).await
+}
+
+async fn patch_model(app: &App, name: &str, model: &str) -> anyhow::Result<Vec<SpaceView>> {
+    let model = model.trim();
+    anyhow::ensure!(!model.is_empty(), "model required");
+    anyhow::ensure!(
+        !model.contains('\n') && !model.contains('\r'),
+        "invalid model"
+    );
+    anyhow::ensure!(name != SLICE0_NAME, "cannot patch Slice 0 gateway config");
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    anyhow::ensure!(!is_worker_sts(&item), "{name} is a fleet worker");
+    let cm_api: Api<ConfigMap> = Api::namespaced(client, &app.namespace);
+    let cm_name = space_config_name(name);
+    let cm = cm_api.get(&cm_name).await?;
+    let src = cm
+        .data
+        .as_ref()
+        .and_then(|d| d.get("config.yaml"))
+        .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
+    let yaml = set_model_default(src, model);
+    cm_api
+        .patch(
+            &cm_name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "data": { "config.yaml": yaml } })),
+        )
+        .await?;
+    load_spaces(app).await
 }
 
 fn space_config_cm(namespace: &str, name: &str, yaml: &str) -> Value {
@@ -1524,6 +2213,69 @@ mod tests {
         );
     }
 
+    #[test]
+    fn clone_worker_sts_drops_space_label() {
+        let src: StatefulSet = serde_json::from_value(json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": { "name": "gateway", "namespace": "hermes" },
+            "spec": {
+                "serviceName": "gateway",
+                "selector": {
+                    "matchLabels": {
+                        "app.kubernetes.io/name": GATEWAY_APP,
+                        SPACE_LABEL: "gateway",
+                    }
+                },
+                "template": {
+                    "metadata": { "labels": { SPACE_LABEL: "gateway" } },
+                    "spec": {
+                        "containers": [{ "name": "hermes", "image": "x" }],
+                        "volumes": [{
+                            "name": "config",
+                            "configMap": { "name": GATEWAY_CONFIG_CM }
+                        }]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        let cloned = clone_worker_sts(
+            &src,
+            "hermes",
+            "worker-1",
+            "lee",
+            "worker-1-config",
+            &WorkerBody {
+                klass: "tang".into(),
+                job: "board".into(),
+                title: "Tang RSI".into(),
+                size: String::new(),
+                schedule: String::new(),
+                board: String::new(),
+                project: String::new(),
+                model: String::new(),
+                replicas: None,
+            },
+        )
+        .unwrap();
+        let v = serde_json::to_value(&cloned).unwrap();
+        assert_eq!(v["metadata"]["labels"][WORKER_LABEL], "worker-1");
+        assert!(
+            v["metadata"]["labels"].get(SPACE_LABEL).is_none()
+                || v["metadata"]["labels"][SPACE_LABEL].is_null()
+        );
+        assert_eq!(
+            v["spec"]["selector"]["matchLabels"][WORKER_LABEL],
+            "worker-1"
+        );
+        assert_eq!(v["metadata"]["annotations"][CLASS_ANNOTATION], "tang");
+        assert_eq!(
+            v["spec"]["template"]["spec"]["volumes"][0]["configMap"]["name"],
+            "worker-1-config"
+        );
+    }
+
     fn gateway_sts_json(volumes: Value) -> StatefulSet {
         serde_json::from_value(json!({
             "apiVersion": "apps/v1",
@@ -1603,6 +2355,7 @@ mod tests {
         assert!(rbac.contains("resources: [\"services\"]"));
         assert!(rbac.contains("resources: [\"configmaps\"]"));
         assert!(rbac.contains("\"create\", \"update\", \"patch\", \"delete\""));
+        assert!(rbac.contains("metrics.k8s.io"));
     }
 
     #[test]

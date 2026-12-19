@@ -7,7 +7,14 @@ use serde::{Deserialize, Serialize};
 
 pub const OWNER_ANNOTATION: &str = "bolster.dataknife.ai/owner";
 pub const SPACE_LABEL: &str = "bolster.dataknife.ai/space";
+pub const WORKER_LABEL: &str = "bolster.dataknife.ai/worker";
 pub const SIZE_ANNOTATION: &str = "bolster.dataknife.ai/size";
+pub const CLASS_ANNOTATION: &str = "bolster.dataknife.ai/class";
+pub const JOB_ANNOTATION: &str = "bolster.dataknife.ai/job";
+pub const TITLE_ANNOTATION: &str = "bolster.dataknife.ai/title";
+pub const SCHEDULE_ANNOTATION: &str = "bolster.dataknife.ai/schedule";
+pub const BOARD_ANNOTATION: &str = "bolster.dataknife.ai/board";
+pub const PROJECT_ANNOTATION: &str = "bolster.dataknife.ai/project";
 pub const SETTINGS_CM: &str = "bolster-director-settings";
 pub const SLICE0_NAME: &str = "gateway";
 pub const GATEWAY_APP: &str = "hermes-gateway";
@@ -80,6 +87,23 @@ pub fn default_settings() -> Settings {
         },
         size_reqs: Vec::new(),
     }
+}
+
+pub fn is_worker_sts(sts: &StatefulSet) -> bool {
+    let meta = sts
+        .metadata
+        .labels
+        .as_ref()
+        .and_then(|m| m.get(WORKER_LABEL))
+        .is_some();
+    let template = sts
+        .spec
+        .as_ref()
+        .and_then(|s| s.template.metadata.as_ref())
+        .and_then(|m| m.labels.as_ref())
+        .and_then(|m| m.get(WORKER_LABEL))
+        .is_some();
+    meta || template
 }
 
 pub fn is_hermes_gateway_sts(sts: &StatefulSet) -> bool {
@@ -196,14 +220,120 @@ pub fn size_fits(settings: &Settings, id: &str) -> bool {
 }
 
 pub fn next_space_name(existing: &[String]) -> String {
+    next_numbered_name("space", existing)
+}
+
+pub fn next_worker_name(existing: &[String]) -> String {
+    next_numbered_name("worker", existing)
+}
+
+fn next_numbered_name(prefix: &str, existing: &[String]) -> String {
     let mut n = 1u32;
     loop {
-        let name = format!("space-{n}");
+        let name = format!("{prefix}-{n}");
         if !existing.iter().any(|e| e == &name) {
             return name;
         }
         n += 1;
     }
+}
+
+/// `space-1-0` → `space-1`.
+pub fn sts_name_from_pod(pod: &str) -> &str {
+    pod.rsplit_once('-').map(|(a, _)| a).unwrap_or(pod)
+}
+
+/// Hermes `model.provider` / `model.default` from config.yaml.
+pub fn parse_model(yaml: &str) -> (String, String) {
+    let mut in_model = false;
+    let mut provider = String::new();
+    let mut default = String::new();
+    for line in yaml.lines() {
+        let trimmed = line.trim_start();
+        if trimmed == "model:" || trimmed.starts_with("model:") && trimmed.trim_end() == "model:" {
+            in_model = true;
+            continue;
+        }
+        if in_model {
+            if !line.is_empty()
+                && !line.starts_with(' ')
+                && !line.starts_with('\t')
+                && !trimmed.starts_with('#')
+            {
+                break;
+            }
+            let t = trimmed.trim();
+            if let Some(v) = t.strip_prefix("provider:") {
+                provider = v.trim().to_string();
+            } else if let Some(v) = t.strip_prefix("default:") {
+                default = v.trim().trim_matches('"').to_string();
+            }
+        }
+    }
+    (provider, default)
+}
+
+pub fn llm_id(provider: &str) -> String {
+    match provider {
+        "xai" => "xai-oauth".into(),
+        "openai" | "chatgpt" | "codex" => "openai-codex".into(),
+        "minimax" => "minimax-oauth".into(),
+        "qwen" => "qwen-oauth".into(),
+        "nous" | "" => "nous".into(),
+        other => other.into(),
+    }
+}
+
+pub fn set_model_default(yaml: &str, model: &str) -> String {
+    let mut in_model = false;
+    let mut replaced = false;
+    let mut out = String::new();
+    for line in yaml.lines() {
+        let trimmed = line.trim_start();
+        if trimmed == "model:" || trimmed.starts_with("model:") && trimmed.trim_end() == "model:" {
+            in_model = true;
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if in_model {
+            if !line.is_empty()
+                && !line.starts_with(' ')
+                && !line.starts_with('\t')
+                && !trimmed.starts_with('#')
+            {
+                in_model = false;
+                if !replaced {
+                    out.push_str("  default: ");
+                    out.push_str(model);
+                    out.push('\n');
+                    replaced = true;
+                }
+            } else if trimmed.starts_with("default:") {
+                let indent = line.len() - trimmed.len();
+                out.push_str(&" ".repeat(indent));
+                out.push_str("default: ");
+                out.push_str(model);
+                out.push('\n');
+                replaced = true;
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !replaced && yaml.contains("model:") {
+        // no default child; append after last line
+        if !out.ends_with("default: ") {
+            out.push_str("  default: ");
+            out.push_str(model);
+            out.push('\n');
+        }
+    }
+    if yaml.ends_with('\n') && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
 }
 
 pub fn requests_for(size: &str) -> (&'static str, &'static str) {
@@ -235,5 +365,19 @@ mod tests {
             next_space_name(&["gateway".into(), "space-1".into()]),
             "space-2"
         );
+        assert_eq!(next_worker_name(&[]), "worker-1");
+        assert_eq!(next_worker_name(&["worker-1".into()]), "worker-2");
+        assert_eq!(sts_name_from_pod("space-1-0"), "space-1");
+        assert_eq!(sts_name_from_pod("gateway-0"), "gateway");
+    }
+
+    #[test]
+    fn parse_model_reads_provider_and_default() {
+        let yaml = "model:\n  provider: xai\n  default: grok-4.6\ndashboard:\n  enabled: true\n";
+        assert_eq!(parse_model(yaml), ("xai".into(), "grok-4.6".into()));
+        assert_eq!(llm_id("xai"), "xai-oauth");
+        let next = set_model_default(yaml, "grok-4");
+        assert_eq!(parse_model(&next), ("xai".into(), "grok-4".into()));
+        assert!(next.contains("dashboard:"));
     }
 }
