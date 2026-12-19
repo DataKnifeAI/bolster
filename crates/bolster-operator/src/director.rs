@@ -5,6 +5,7 @@
 //! (Traefik default wildcard; one label). Spaces are live StatefulSets.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +35,8 @@ use crate::spaces::{
 
 const HTML: &str = include_str!("../../../web/director.html");
 const FIELD_MANAGER: &str = "bolster-operator";
+const SETTINGS_TRIES: u32 = 8;
+static REQ_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone)]
 struct App {
@@ -325,7 +328,12 @@ fn status_for(err: &anyhow::Error) -> StatusCode {
     let m = err.to_string();
     if m.contains("not found") {
         StatusCode::NOT_FOUND
-    } else if m.contains("cannot delete") || m.contains("increases only") || m.contains("already") {
+    } else if m.contains("cannot delete")
+        || m.contains("cannot stop")
+        || m.contains("increases only")
+        || m.contains("already")
+        || m.contains("settings conflict")
+    {
         StatusCode::CONFLICT
     } else {
         StatusCode::BAD_GATEWAY
@@ -472,13 +480,22 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     Ok(out)
 }
 
+fn toggle_replicas(name: &str, replicas: i32) -> anyhow::Result<i32> {
+    let dest = if replicas <= 0 { 1 } else { 0 };
+    anyhow::ensure!(
+        name != SLICE0_NAME || dest != 0,
+        "cannot stop Slice 0 gateway"
+    );
+    Ok(dest)
+}
+
 async fn toggle(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
     let item = sts_api.get(name).await?;
     anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
     let replicas = item.spec.as_ref().and_then(|s| s.replicas).unwrap_or(0);
-    let dest = if replicas <= 0 { 1 } else { 0 };
+    let dest = toggle_replicas(name, replicas)?;
     sts_api
         .patch(
             name,
@@ -710,45 +727,49 @@ async fn add_size_request(app: &App, name: &str, to: &str) -> anyhow::Result<Set
         .iter()
         .find(|s| s.name == name)
         .ok_or_else(|| anyhow::anyhow!("{name} not found"))?;
-    let mut settings = load_settings(app).await?;
-    anyhow::ensure!(size_fits(&settings, to), "{to} over hard top");
-    let order = ["small", "medium", "large"];
-    let from_i = order.iter().position(|s| *s == space.size).unwrap_or(0);
-    let to_i = order
-        .iter()
-        .position(|s| *s == to)
-        .ok_or_else(|| anyhow::anyhow!("unknown size {to}"))?;
-    anyhow::ensure!(to_i > from_i, "increases only");
-    if settings
-        .size_reqs
-        .iter()
-        .any(|r| r.kind == "space" && r.name == name && r.status == "pending")
-    {
-        anyhow::bail!("already pending");
-    }
-    settings.size_reqs.push(SizeReq {
-        id: format!("r-{}", millis_id()),
-        kind: "space".into(),
-        name: name.into(),
-        from: space.size.clone(),
-        to: to.into(),
-        by: app.owner.clone(),
-        status: "pending".into(),
-    });
-    save_settings(app, &settings).await?;
-    Ok(settings)
+    let from = space.size.clone();
+    patch_settings(app, |settings| {
+        anyhow::ensure!(size_fits(settings, to), "{to} over hard top");
+        let order = ["small", "medium", "large"];
+        let from_i = order.iter().position(|s| *s == from).unwrap_or(0);
+        let to_i = order
+            .iter()
+            .position(|s| *s == to)
+            .ok_or_else(|| anyhow::anyhow!("unknown size {to}"))?;
+        anyhow::ensure!(to_i > from_i, "increases only");
+        if settings
+            .size_reqs
+            .iter()
+            .any(|r| r.kind == "space" && r.name == name && r.status == "pending")
+        {
+            anyhow::bail!("already pending");
+        }
+        settings.size_reqs.push(SizeReq {
+            id: format!("r-{}", millis_id()),
+            kind: "space".into(),
+            name: name.into(),
+            from: from.clone(),
+            to: to.into(),
+            by: app.owner.clone(),
+            status: "pending".into(),
+        });
+        Ok(())
+    })
+    .await
 }
 
-fn millis_id() -> u128 {
-    std::time::SystemTime::now()
+fn millis_id() -> String {
+    let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
-        .unwrap_or(1)
+        .unwrap_or(1);
+    let n = REQ_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{ms}-{n}")
 }
 
 async fn resolve_size_request(app: &App, id: &str, approve: bool) -> anyhow::Result<Settings> {
-    let mut settings = load_settings(app).await?;
     let (name, to) = {
+        let settings = load_settings(app).await?;
         let req = settings
             .size_reqs
             .iter()
@@ -759,45 +780,60 @@ async fn resolve_size_request(app: &App, id: &str, approve: bool) -> anyhow::Res
     };
     if approve {
         set_size(app, &name, &to).await?;
-        settings = load_settings(app).await?;
     }
-    let req = settings
-        .size_reqs
-        .iter_mut()
-        .find(|r| r.id == id)
-        .ok_or_else(|| anyhow::anyhow!("{id} not found"))?;
-    anyhow::ensure!(req.status == "pending", "{id} already {}", req.status);
-    req.status = if approve { "approved" } else { "denied" }.into();
-    save_settings(app, &settings).await?;
-    Ok(settings)
+    patch_settings(app, |settings| {
+        let req = settings
+            .size_reqs
+            .iter_mut()
+            .find(|r| r.id == id)
+            .ok_or_else(|| anyhow::anyhow!("{id} not found"))?;
+        anyhow::ensure!(req.status == "pending", "{id} already {}", req.status);
+        req.status = if approve { "approved" } else { "denied" }.into();
+        Ok(())
+    })
+    .await
 }
 
 async fn load_settings(app: &App) -> anyhow::Result<Settings> {
+    Ok(load_settings_versioned(app).await?.0)
+}
+
+async fn load_settings_versioned(app: &App) -> anyhow::Result<(Settings, Option<String>)> {
     let client = kube(app).await?;
     let cm: Api<ConfigMap> = Api::namespaced(client, &app.namespace);
     match cm.get(SETTINGS_CM).await {
         Ok(obj) => {
+            let rv = obj.metadata.resource_version.clone();
             let raw = obj
                 .data
                 .as_ref()
                 .and_then(|d| d.get("state"))
                 .cloned()
                 .unwrap_or_default();
-            if raw.is_empty() {
-                Ok(default_settings())
+            let settings = if raw.is_empty() {
+                default_settings()
             } else {
-                serde_json::from_str(&raw).map_err(|err| err.into())
-            }
+                serde_json::from_str(&raw)?
+            };
+            Ok((settings, rv))
         }
-        Err(err) if is_not_found(&err) => Ok(default_settings()),
+        Err(err) if is_not_found(&err) => Ok((default_settings(), None)),
         Err(err) => Err(err.into()),
     }
 }
 
-async fn save_settings(app: &App, settings: &Settings) -> anyhow::Result<()> {
+fn is_conflict(err: &kube::Error) -> bool {
+    matches!(err, kube::Error::Api(status) if status.code == 409)
+}
+
+async fn write_settings(
+    app: &App,
+    settings: &Settings,
+    resource_version: Option<&str>,
+) -> anyhow::Result<()> {
     let client = kube(app).await?;
     let cm: Api<ConfigMap> = Api::namespaced(client, &app.namespace);
-    let body: ConfigMap = serde_json::from_value(json!({
+    let mut body: ConfigMap = serde_json::from_value(json!({
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {
@@ -807,13 +843,45 @@ async fn save_settings(app: &App, settings: &Settings) -> anyhow::Result<()> {
         },
         "data": { "state": serde_json::to_string(settings)? }
     }))?;
-    cm.patch(
-        SETTINGS_CM,
-        &PatchParams::apply(FIELD_MANAGER).force(),
-        &Patch::Apply(body),
-    )
-    .await?;
-    Ok(())
+    if let Some(rv) = resource_version {
+        body.metadata.resource_version = Some(rv.to_string());
+        match cm.replace(SETTINGS_CM, &PostParams::default(), &body).await {
+            Ok(_) => Ok(()),
+            Err(err) if is_conflict(&err) => anyhow::bail!("settings conflict"),
+            Err(err) => Err(err.into()),
+        }
+    } else {
+        match cm.create(&PostParams::default(), &body).await {
+            Ok(_) => Ok(()),
+            Err(err) if is_conflict(&err) => anyhow::bail!("settings conflict"),
+            Err(err) => Err(err.into()),
+        }
+    }
+}
+
+async fn save_settings(app: &App, settings: &Settings) -> anyhow::Result<()> {
+    let (_, rv) = load_settings_versioned(app).await?;
+    write_settings(app, settings, rv.as_deref()).await
+}
+
+async fn patch_settings<F>(app: &App, mut edit: F) -> anyhow::Result<Settings>
+where
+    F: FnMut(&mut Settings) -> anyhow::Result<()>,
+{
+    let mut last = anyhow::anyhow!("settings conflict");
+    for _ in 0..SETTINGS_TRIES {
+        let (mut settings, rv) = load_settings_versioned(app).await?;
+        edit(&mut settings)?;
+        match write_settings(app, &settings, rv.as_deref()).await {
+            Ok(()) => return Ok(settings),
+            Err(err) if err.to_string().contains("settings conflict") => {
+                last = err;
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(last)
 }
 
 async fn ensure(app: &App) -> anyhow::Result<()> {
@@ -1055,5 +1123,21 @@ mod tests {
         };
         assert!(!mutate_ok(&closed, lan, &empty));
         assert!(!mutate_ok(&closed, proxy, &headers));
+    }
+
+    #[test]
+    fn toggle_refuses_slice0_stop() {
+        assert_eq!(toggle_replicas("space-1", 1).unwrap(), 0);
+        assert_eq!(toggle_replicas("space-1", 0).unwrap(), 1);
+        assert_eq!(toggle_replicas(SLICE0_NAME, 0).unwrap(), 1);
+        let err = toggle_replicas(SLICE0_NAME, 1).unwrap_err().to_string();
+        assert!(err.contains("cannot stop Slice 0 gateway"));
+        let a = millis_id();
+        let b = millis_id();
+        assert_ne!(a, b);
+        let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/director.rs"));
+        assert!(src.contains("cm.replace(SETTINGS_CM"));
+        let apply_body = format!("{}{}", "Patch::Apply", "(body)");
+        assert!(!src.contains(&apply_body));
     }
 }

@@ -49,7 +49,7 @@ TCP peer must be on that LAN, or a trusted proxy (`BOLSTER_DIRECTOR_TRUSTED_PROX
 empty default denies the Traefik path; nprd overlay uses RKE2 `10.42.0.0/16`)
 whose last `X-Forwarded-For` hop is on the LAN. `X-Real-Ip` is ignored. In-cluster
 pods are not trusted by CIDR — GitOps `director-ingress` allows only
-`kube-system`/`rke2-traefik` plus the LAN. That is not director SSO. Delete refuses Slice 0 `gateway`.
+`kube-system`/`rke2-traefik` plus the LAN. That is not director SSO. Delete refuses Slice 0 `gateway`. Toggle refuses stop on Slice 0. Settings ConfigMap writes use `resourceVersion` replace, not force SSA.
 Extra spaces get `bolster.dataknife.ai/space` so they do not join the gateway
 Service.
 
