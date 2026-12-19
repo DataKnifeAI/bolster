@@ -1259,7 +1259,7 @@ function saveSizes(form) {
 function renderAudit() {
   const fold = $("audit").querySelector("details.adv");
   if (fold) auditTplOpen = fold.open;
-  const rows = spaces.filter(s => auditFilter === "all" || s.phase === auditFilter);
+  const rows = spaces.filter(s => s.kind !== "template" && (auditFilter === "all" || s.phase === auditFilter));
   const pending = sizeReqs.filter(r => r.status === "pending");
   $("audit").innerHTML = `
     <div class="wrap">
@@ -1283,7 +1283,7 @@ function renderAudit() {
               </div>
             </td>
           </tr>`;
-          }).join("") || '<tr><td colspan="6" class="empty">No rows</td></tr>'}
+          }).join("") || '<tr><td colspan="6" class="empty">No spaces yet</td></tr>'}
         </tbody>
       </table>
       <div class="audit-foot">
@@ -1315,24 +1315,22 @@ function renderAudit() {
       <details class="adv"${auditTplOpen ? " open" : ""}>
         <summary>Template settings</summary>
         <div class="adv-body">
-        <form data-sizes class="sizes">
-          <span></span>
-          <span class="sizes-lab">CPU</span>
-          <span class="sizes-lab">Memory</span>
-          <span class="sizes-lab">Disk</span>
-          <span class="size-id cap">Limit</span>
-          <input name="cpu" value="${hardTop.cpu}" aria-label="Limit CPU">
-          <input name="mem" value="${hardTop.mem}" aria-label="Limit memory">
-          <input name="disk" value="${hardTop.disk}" aria-label="Limit disk">
-          <i class="sizes-rule"></i>
-          ${SIZE_ORDER.map(id => {
-            const t = templates[id];
-            return `<span class="size-id">${id}</span>
-              <input name="${id}-cpu" value="${t.cpu}" aria-label="${id} CPU">
-              <input name="${id}-mem" value="${t.mem}" aria-label="${id} memory">
-              <input name="${id}-disk" value="${t.disk}" aria-label="${id} disk">`;
-          }).join("")}
-        </form>
+          <p class="note" style="margin:0">Hard top is Limit. Size templates save on edit.</p>
+          <form data-sizes class="fields" style="max-width:36rem">
+            <h4 class="sizes-lab" style="margin:4px 0 0">Limit</h4>
+            <div class="field"><label>CPU</label><input name="cpu" value="${hardTop.cpu}"></div>
+            <div class="field"><label>Memory</label><input name="mem" value="${hardTop.mem}"></div>
+            <div class="field"><label>Disk</label><input name="disk" value="${hardTop.disk}"></div>
+            ${SIZE_ORDER.map(id => {
+              const t = templates[id];
+              const cap = id.charAt(0).toUpperCase() + id.slice(1);
+              return `<i class="sizes-rule"></i>
+              <h4 class="sizes-lab" style="margin:0">${cap}</h4>
+              <div class="field"><label>CPU</label><input name="${id}-cpu" value="${t.cpu}"></div>
+              <div class="field"><label>Memory</label><input name="${id}-mem" value="${t.mem}"></div>
+              <div class="field"><label>Disk</label><input name="${id}-disk" value="${t.disk}"></div>`;
+            }).join("")}
+          </form>
         </div>
       </details>
     </div>`;
