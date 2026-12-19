@@ -20,8 +20,8 @@ variables:
 
 workflow:
   rules:
+    # GitHub is SoT; the mirror only pushes default. GitLab MRs never run.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
 test:
   stage: test
@@ -91,22 +91,12 @@ deploy-gateway:
       CONTEXT="nprd-apps"
       echo "Applying deploy/nprd-apps (clone-template STS + operator)"
       kubectl --context "$CONTEXT" apply -k deploy/nprd-apps
-      # apply -k does not prune. Drop leftover Slice 0 Ingress explicitly.
-      # Role Ingress delete is manual (ci-rbac.yaml, not the token Secret).
-      if ! kubectl --context "$CONTEXT" -n hermes delete ingress gateway --ignore-not-found; then
-        echo "leftover Ingress gateway: delete failed; re-apply hermes-deploy Role from ci-rbac.yaml"
-      fi
       SHA_TAG="${CI_COMMIT_SHORT_SHA:-$CI_PIPELINE_ID}"
       DEST="${HARBOR_REGISTRY:-harbor.dataknife.net}/${HARBOR_PROJECT}/${OPERATOR_IMAGE:-bolster-operator}:$SHA_TAG"
       echo "Pinning operator image $DEST"
       kubectl --context "$CONTEXT" -n hermes set image deployment/bolster-operator operator="$DEST"
+      # Clone-template STS is replicas 0; rollout status would succeed immediately.
       # hermes-deploy cannot get secrets. hermes-gateway-env is out of band.
-      # Missing env secret shows up as CreateContainerConfigError on rollout.
-      if ! kubectl --context "$CONTEXT" -n hermes rollout status statefulset/gateway --timeout=300s; then
-        kubectl --context "$CONTEXT" -n hermes get pods -o wide
-        echo "rollout failed. If pods are CreateContainerConfigError, create hermes-gateway-env out of band."
-        exit 1
-      fi
       if ! kubectl --context "$CONTEXT" -n hermes rollout status deployment/bolster-operator --timeout=300s; then
         kubectl --context "$CONTEXT" -n hermes get pods -l app.kubernetes.io/name=bolster-operator -o wide
         echo "operator rollout failed"
