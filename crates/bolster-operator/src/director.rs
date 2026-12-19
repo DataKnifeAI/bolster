@@ -54,6 +54,9 @@ struct SpaceView {
     hash: String,
     slug: String,
     url: String,
+    /// Hermes Web. Slice 0 stays apex until cutover; extra spaces use the hash host.
+    #[serde(rename = "web")]
+    web: String,
     owner: String,
     phase: String,
     pvc: String,
@@ -453,6 +456,11 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         let last = if replicas <= 0 { "stopped" } else { "live" };
         out.push(SpaceView {
             url: space_public_url(agent),
+            web: if name == SLICE0_NAME {
+                "https://hermes.dataknife.net".into()
+            } else {
+                space_public_url(agent)
+            },
             authentik: slug.clone(),
             client: format!("{slug}-webapp"),
             note: if name == SLICE0_NAME {
@@ -1055,6 +1063,8 @@ mod tests {
         assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(name) + \"/toggle\""));
         assert!(!HTML.contains("throw new Error(\"empty\")"));
         assert!(HTML.contains("method: \"DELETE\""));
+        assert!(HTML.contains("s.web || s.url"));
+        assert!(HTML.contains("if (!w) location.href"));
     }
 
     #[test]
@@ -1079,6 +1089,7 @@ mod tests {
         let gitops = include_str!("../../../deploy/nprd-apps/operator.yaml");
         assert!(gitops.contains("BOLSTER_DEFAULT_OWNER"));
         assert!(gitops.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
+        assert!(gitops.contains("192.168.14.0/24,192.168.3.0/24"));
         assert!(gitops.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
         assert!(gitops.contains("10.42.0.0/16"));
         assert!(!gitops.contains("10.0.0.0/8"));
@@ -1134,6 +1145,14 @@ mod tests {
         };
         assert!(!mutate_ok(&closed, lan, &empty));
         assert!(!mutate_ok(&closed, proxy, &headers));
+        let ws: Ipv4Addr = "192.168.3.125".parse().unwrap();
+        assert!(!mutate_ok(&app, ws, &empty));
+        let overlay = App {
+            mutate_cidrs: parse_cidrs("192.168.14.0/24,192.168.3.0/24"),
+            ..app.clone()
+        };
+        assert!(mutate_ok(&overlay, ws, &empty));
+        assert!(mutate_ok(&overlay, lan, &empty));
     }
 
     #[test]

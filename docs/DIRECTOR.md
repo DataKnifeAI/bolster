@@ -7,7 +7,8 @@ Approved UI: [`web/director.html`](../web/director.html). The **operator**
 serves it at **https://bolster.dataknife.net** and SSA-applies Service
 `director` + Ingress (Traefik default `*.dataknife.net`, no secretName).
 GitOps only installs `Deployment/bolster-operator`. Spaces list hits live
-StatefulSets. Request space and start/stop are 501 until director SSO.
+StatefulSets. Request space and start/stop mutate live STS (LAN CIDR until
+director SSO).
 
 ## Identity
 
@@ -44,7 +45,8 @@ Request binds `preferred_username` immediately. No Claim control. One director
 Authentik app (group-gated); each space still gets `hermes-<hash>`. Slice 0 is
 1-user: list / request / start-stop / delete / size hit live StatefulSets.
 Owner defaults to `BOLSTER_DEFAULT_OWNER` (`lee`) until director SSO. Mutations
-are LAN-only (`BOLSTER_DIRECTOR_MUTATE_CIDRS`, default `192.168.14.0/24`). The
+are LAN-only (`BOLSTER_DIRECTOR_MUTATE_CIDRS`, default `192.168.14.0/24`; nprd
+overlay also allows workstation `192.168.3.0/24`). The
 TCP peer must be on that LAN, or a trusted proxy (`BOLSTER_DIRECTOR_TRUSTED_PROXIES`;
 empty default denies the Traefik path; nprd overlay uses RKE2 `10.42.0.0/16`)
 whose last `X-Forwarded-For` hop is on the LAN. `X-Real-Ip` is ignored. In-cluster
