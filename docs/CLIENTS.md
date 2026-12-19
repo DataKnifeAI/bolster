@@ -109,11 +109,9 @@ start/stop, open Hermes Web / Hermes Desktop. List titles are **Hermes -
 per space URL. List / request / start-stop / delete / size hit live STS (1-user,
 `BOLSTER_DEFAULT_OWNER=lee`, until director SSO).
 
-After cutover the machine URL is `https://<hash>.hermes.dataknife.net`
-(`nprd-apps/hermes/gateway` → `db121`). Slice 0 still publishes
-`https://hermes.dataknife.net`. Nested TLS is Certificate
-`wildcard-hermes-dataknife-net` (DNS-01 `*.hermes.dataknife.net`); apex stays
-on the Traefik default wildcard.
+The machine URL is `https://<hash>.hermes.dataknife.net`. Overlay GitOps does
+not publish `https://hermes.dataknife.net`. Nested TLS is Certificate
+`wildcard-hermes-dataknife-net` (DNS-01 `*.hermes.dataknife.net`).
 
 ## GitOps
 

@@ -53,7 +53,10 @@ rules:
     resources: ["deployments/status"]
     verbs: ["get"]
   - apiGroups: ["networking.k8s.io"]
-    resources: ["ingresses", "networkpolicies"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
   # Overlay Certificate. cert-manager writes the TLS Secret; this Role still
   # must not get secrets. Operator SA/Role/RoleBinding live in

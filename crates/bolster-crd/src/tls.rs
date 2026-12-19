@@ -1,8 +1,8 @@
 //! Nested-host TLS contract.
 //!
 //! One Let's Encrypt DNS-01 Certificate `*.hermes.dataknife.net`. Per-space
-//! Ingress host is the 5-hex hash only. Apex `hermes.dataknife.net` stays on
-//! the Traefik default wildcard until cutover.
+//! Ingress host is the 5-hex hash only. Overlay GitOps does not publish
+//! apex `hermes.dataknife.net`; director Request space owns that Ingress.
 
 use crate::{AgentRef, SPACE_INGRESS_WILDCARD};
 
@@ -44,7 +44,7 @@ mod tests {
     use crate::{space_ingress_host, AgentRef};
 
     const CERT: &str = include_str!("../../../deploy/nprd-apps/certificate.yaml");
-    const INGRESS: &str = include_str!("../../../deploy/nprd-apps/ingress.yaml");
+    const KUSTOMIZE: &str = include_str!("../../../deploy/nprd-apps/kustomization.yaml");
 
     const GATEWAY: AgentRef<'static> = AgentRef {
         cluster: "nprd-apps",
@@ -80,15 +80,13 @@ mod tests {
     }
 
     #[test]
-    fn overlay_ingress_keeps_apex_and_adds_hash_host() {
+    fn overlay_does_not_publish_slice0_ingress() {
         assert_eq!(space_ingress_host(GATEWAY), "db121.hermes.dataknife.net");
         assert_eq!(space_ingress_tls_secret(GATEWAY), TLS_SECRET_NAME);
-        assert!(INGRESS.contains("host: hermes.dataknife.net"));
-        assert!(INGRESS.contains("host: db121.hermes.dataknife.net"));
-        assert!(INGRESS.contains("secretName: wildcard-hermes-dataknife-net-tls"));
-        assert!(INGRESS.contains("number: 9120"));
-        assert!(!INGRESS.contains("hermes-db121.hermes"));
-        assert!(!INGRESS.contains("8642"));
-        assert!(!INGRESS.to_ascii_lowercase().contains("friday"));
+        assert!(
+            !KUSTOMIZE.contains("ingress.yaml"),
+            "Slice 0 overlay must not republish hermes.dataknife.net"
+        );
+        assert!(!CERT.to_ascii_lowercase().contains("friday"));
     }
 }

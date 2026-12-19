@@ -462,7 +462,7 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             authentik: slug.clone(),
             client: format!("{slug}-webapp"),
             note: if name == SLICE0_NAME {
-                "Slice 0. Apex Ingress is leftover until cutover. Label Friday locally.".into()
+                "GitOps clone template (replicas 0). Label Friday locally.".into()
             } else {
                 "Ingress host is the hash only. Label Friday locally.".into()
             },
@@ -1067,9 +1067,8 @@ fn director_service(namespace: &str) -> Value {
 }
 
 fn director_ingress(namespace: &str) -> Value {
-    // One-label host. Same TLS contract as gateway apex in
-    // deploy/nprd-apps/ingress.yaml: omit secretName so Traefik uses its
-    // default store (wildcard-dataknife-net-tls / *.dataknife.net). Nested
+    // One-label host. Omit secretName so Traefik uses its default store
+    // (wildcard-dataknife-net-tls / *.dataknife.net). Nested
     // *.hermes.dataknife.net does not cover this host.
     json!({
         "apiVersion": "networking.k8s.io/v1",
@@ -1145,14 +1144,21 @@ mod tests {
         let ing = director_ingress("hermes");
         assert_eq!(ing["spec"]["tls"][0]["hosts"][0], DIRECTOR_PUBLIC_HOST);
         assert!(ing["spec"]["tls"][0].get("secretName").is_none());
-        let gateway = include_str!("../../../deploy/nprd-apps/ingress.yaml");
-        assert!(gateway.contains("Apex uses Traefik default wildcard"));
-        assert!(gateway.contains("wildcard-dataknife-net-tls"));
-        let apex_tls = gateway
-            .split("secretName:")
-            .next()
-            .expect("nested secret is after apex");
-        assert!(apex_tls.contains("hermes.dataknife.net"));
+        let kustomize = include_str!("../../../deploy/nprd-apps/kustomization.yaml");
+        assert!(
+            !kustomize.contains("ingress.yaml"),
+            "Slice 0 overlay must not republish hermes.dataknife.net"
+        );
+        let sts = include_str!("../../../deploy/nprd-apps/statefulset.yaml");
+        assert!(sts.contains("replicas: 0"));
+        let ci = include_str!("../../../.gitlab-ci.yml");
+        assert!(ci.contains("delete ingress gateway --ignore-not-found"));
+        let deploy_rbac = include_str!("../../../deploy/nprd-apps/ci-rbac.yaml");
+        assert!(deploy_rbac.contains("resources: [\"ingresses\"]"));
+        assert!(deploy_rbac.contains(
+            "verbs: [\"get\", \"list\", \"watch\", \"create\", \"update\", \"patch\", \"delete\"]"
+        ));
+        assert!(!deploy_rbac.contains("resources: [\"ingresses\", \"networkpolicies\"]"));
         assert_eq!(
             ing["metadata"]["annotations"]["bolster.dataknife.ai/tls"],
             "traefik-default-wildcard"

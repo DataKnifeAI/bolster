@@ -203,7 +203,7 @@ pub fn space_ingress_host(agent: AgentRef<'_>) -> String {
     format!("{}.hermes.dataknife.net", space_hash(agent))
 }
 
-/// Machine URL after nested-host cutover. Slice 0 still uses the apex until then.
+/// Machine URL is always the nested hash host.
 pub fn space_public_url(agent: AgentRef<'_>) -> String {
     format!("https://{}", space_ingress_host(agent))
 }
