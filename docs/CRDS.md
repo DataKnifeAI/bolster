@@ -1,4 +1,4 @@
-# CRD sketch (provisional)
+# CRD types (provisional)
 
 API group: `bolster.dataknife.ai`  
 Version: `v1alpha1`

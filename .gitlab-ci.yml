@@ -31,6 +31,9 @@ test:
     KUBERNETES_MEMORY_REQUEST: "3Gi"
     KUBERNETES_MEMORY_LIMIT: "4Gi"
     CARGO_BUILD_JOBS: "2"
+    # rust-toolchain.toml is channel=stable (GitHub). Pin the job to the
+    # image so rustup does not download a second toolchain on every run.
+    RUSTUP_TOOLCHAIN: "1.89.0"
   cache:
     key:
       files:

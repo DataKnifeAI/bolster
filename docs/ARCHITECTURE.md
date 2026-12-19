@@ -62,27 +62,28 @@ DependencyBundle  SandboxProfile  RuntimeAdapter
  key, SearXNG)     egress)            | custom)
 ```
 
-## Cluster shape (target)
+## Cluster shape (live + target)
 
-- **Bolster operator** Deployment (Rust, `kube-rs`)
-- CRDs in group `bolster.dataknife.ai` (provisional)
-- Per durable agent: StatefulSet (`nousresearch/hermes-agent`, `gateway run`),
-  PVC `/opt/data`, Service (Webapp 9120), Ingress/HTTPRoute, ServiceAccount,
-  NetworkPolicy, Secret refs
+- **Bolster operator** Deployment (Rust, `kube-rs`) — GitOps `operator.yaml`
+- Director HTTP at `https://bolster.dataknife.net` (operator SSA Ingress,
+  Traefik default wildcard). Chrome:
+  [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
+  Request/start/stop are 501 until director SSO.
+- CRDs in group `bolster.dataknife.ai` (provisional; reconcile is M1)
+- Per durable agent (Slice 0 is GitOps STS; later from `Agent`): StatefulSet
+  (`nousresearch/hermes-agent`, `gateway run`), PVC `/opt/data`, Service
+  (Webapp 9120), Ingress/HTTPRoute, ServiceAccount, NetworkPolicy, Secret refs
 - Optional Webapp OIDC: `Agent.spec.auth.mode: oidc` → one Authentik public
   PKCE application per Agent (not a shared login across gateways). Default
   `session-token` skips Authentik. One remaining human piece: Authentik API
   token for the operator, plus users that already exist on the IdP.
 - Per task: assign to a warm gateway **or** ephemeral Job/Pod from the same class
-- Director: operator HTTP at `https://bolster.dataknife.net` (Ingress owned
-  by the operator, Traefik default wildcard). Chrome:
-  [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
-  Per-space Ingress host is `<hash>.hermes.dataknife.net`; TLS
+- Per-space Ingress host is `<hash>.hermes.dataknife.net`; TLS
   `*.hermes.dataknife.net` (DNS-01). Apex `hermes.dataknife.net` is Slice 0
   until cutover.
 - GitOps: `deploy/` in this repo. GitHub `main` mirrors to
   `gitlab.com/dk-raas/dkai/agents/bolster`; GitLab CI applies Slice 0 onto
-  **nprd-apps** until the reconciler exists. Do not install a Hermeum chart.
+  **nprd-apps**. Do not install a Hermeum chart.
 
 ## Inference & dependencies
 

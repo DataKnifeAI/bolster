@@ -3,7 +3,7 @@ name = "bolster-operator"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Bolster Kubernetes operator (bootstrap stub)"
+description = "Bolster Kubernetes operator (director HTTP, authentik-ensure)"
 
 [[bin]]
 name = "bolster-operator"

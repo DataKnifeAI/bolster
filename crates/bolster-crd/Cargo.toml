@@ -3,7 +3,7 @@ name = "bolster-crd"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Bolster Kubernetes CRD types (v1alpha1 sketch)"
+description = "Bolster CRD types (v1alpha1) plus director chrome tests"
 
 [dependencies]
 serde = { workspace = true }

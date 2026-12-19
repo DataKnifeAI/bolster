@@ -104,8 +104,10 @@ agents and Bolster will not grow a Coder adapter.
 
 Self-service is [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
 GitOps once is `AgentClass` + `AgentFleet`. Users SSO, **Request space**,
-start/stop, open Hermes Web / Hermes Desktop. Owner is the IdP username at
-request time. Isolation is one owner per space URL.
+start/stop, open Hermes Web / Hermes Desktop. List titles are **Hermes -
+\<hash\>**. Owner is the IdP username at request time. Isolation is one owner
+per space URL. Request and start/stop are **501 until director SSO**. Delete
+and size-increase are chrome-only until those APIs exist.
 
 After cutover the machine URL is `https://<hash>.hermes.dataknife.net`
 (`nprd-apps/hermes/gateway` → `db121`). Slice 0 still publishes
@@ -118,5 +120,6 @@ on the Traefik default wildcard.
 Slice 0 manifests live in [`deploy/nprd-apps/`](../deploy/nprd-apps/). GitHub
 `main` mirrors to [dk-raas/dkai/agents/bolster](https://gitlab.com/dk-raas/dkai/agents/bolster);
 GitLab CI applies them on **nprd-apps** (same pattern as Sayagaki). rancher-deploy
-stays cluster IaC. The operator install lands at M5; until then the hand-rolled
-StatefulSet **is** the runtime. Do not apply gitops-dev Hermeum overlays.
+stays cluster IaC. GitOps already installs `Deployment/bolster-operator`; the
+operator SSA-applies director Service/Ingress. The hand-rolled StatefulSet
+**is** the Slice 0 runtime until M3. Do not apply gitops-dev Hermeum overlays.

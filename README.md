@@ -44,15 +44,16 @@ Rust is a fit here (memory-safe long-lived controllers, solid `kube` ecosystem).
 
 ## Status
 
-**Design bootstrap** — architecture and CRD sketch checked in; operator reconcile
-loop not implemented yet. Optional Authentik OIDC is implemented as
-`bolster-operator authentik-ensure` (public PKCE per Agent). First runtime
-proof is `deploy/nprd-apps/` (Slice 0): the same StatefulSet the reconciler
-will own, not a third-party operator.
+**Slice 0 live on nprd-apps.** GitOps installs `Deployment/bolster-operator`
+plus the hand-rolled gateway StatefulSet. The operator serves director HTTP at
+https://bolster.dataknife.net (SSA Service + Ingress). Spaces list reads live
+StatefulSets; request/start/stop stay **501 until director SSO**. Agent CR
+reconcile is still M1. Optional Authentik OIDC is `bolster-operator
+authentik-ensure` (public PKCE per Agent, token from env).
 
 GitHub `main` mirrors to [dk-raas/dkai/agents/bolster](https://gitlab.com/dk-raas/dkai/agents/bolster).
 That pipeline publishes `library/bolster-operator` to Harbor and applies the
-gateway overlay on nprd-apps.
+overlay on nprd-apps.
 
 ## Quick map
 
@@ -72,9 +73,21 @@ Inferge / Desktop / kubectl
    StatefulSet nousresearch/hermes-agent — gateway + Webapp :9120
 ```
 
+## Develop
+
+```
+make ci             # fmt-check + clippy -D warnings + tests --locked
+make docker-build   # cargo-chef, rust:1.89, distroless nonroot
+```
+
+Harbor image and GitLab rust job stay on **1.89**. `rust-toolchain.toml` is
+`stable` for GitHub Actions. Do not copy that file into Docker. See
+[docs/BUILD.md](docs/BUILD.md).
+
 ## Docs
 
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [BUILD.md](docs/BUILD.md) — local `make ci`, Harbor chef image, GitLab rust
 - [CLIENTS.md](docs/CLIENTS.md) — Desktop, gateway, ACP, Inferge, retired Coder / hermeum path
 - [DIRECTOR.md](docs/DIRECTOR.md) — self-service chrome (`web/director.html`)
 - [CRDS.md](docs/CRDS.md)
