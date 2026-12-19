@@ -597,6 +597,13 @@ function applySettings(st) {
   if (st.hardTop) hardTop = st.hardTop;
   if (Array.isArray(st.sizeReqs)) sizeReqs = st.sizeReqs;
 }
+async function loadWorkers() {
+  try {
+    const wr = await fetch("/api/workers");
+    if (!wr.ok) throw new Error(wr.status);
+    applyWorkers(await wr.json());
+  } catch (_) { workers = []; selectedWorker = ""; }
+}
 async function loadSpaces() {
   try {
     const r = await fetch("/api/spaces");
@@ -607,11 +614,7 @@ async function loadSpaces() {
     selected = "";
   }
   try { applySettings(await apiJson("/api/settings")); } catch (_) {}
-  try {
-    const wr = await fetch("/api/workers");
-    if (!wr.ok) throw new Error(wr.status);
-    applyWorkers(await wr.json());
-  } catch (_) { workers = []; selectedWorker = ""; }
+  await loadWorkers();
 }
 let selected = "";
 let auditFilter = "all";
@@ -886,7 +889,7 @@ async function waitUntil(kind, name) {
     }
     render();
     await new Promise(r => setTimeout(r, 1500));
-    await loadSpaces();
+    await (isWorker ? loadWorkers() : loadSpaces());
   }
   toast("still creating");
   render();

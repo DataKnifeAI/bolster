@@ -68,6 +68,7 @@ mod tests {
         assert!(HTML.contains(".hermes.dataknife.net"));
         assert!(HTML.contains("hermes-db121"));
         assert!(HTML.contains("function tlsCell("));
+        assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
         assert!(HTML.contains("aria-label=\"Create Space\""));
         assert!(HTML.contains("s.hash || s.name"));
         assert!(!HTML.contains("Hermes - "));

@@ -954,8 +954,18 @@ fn stamp_size(v: &mut Value, size: &str, tpl: &SizeTpl, cname: &str) {
         ann.insert(SIZE_ANNOTATION.to_string(), json!(size));
     }
     let (req_cpu, req_mem) = requests_for(size);
-    v["spec"]["template"]["spec"]["containers"][0]["name"] = json!(cname);
-    v["spec"]["template"]["spec"]["containers"][0]["resources"] = json!({
+    let Some(arr) = v["spec"]["template"]["spec"]["containers"].as_array_mut() else {
+        return;
+    };
+    let idx = arr
+        .iter()
+        .position(|c| c["name"].as_str() == Some(cname))
+        .unwrap_or(0);
+    let Some(c) = arr.get_mut(idx) else {
+        return;
+    };
+    c["name"] = json!(cname);
+    c["resources"] = json!({
         "limits": { "cpu": tpl.cpu, "memory": tpl.mem },
         "requests": { "cpu": req_cpu, "memory": req_mem }
     });
@@ -1176,6 +1186,9 @@ fn format_expires(rfc3339: &str) -> String {
     let Ok(d) = date.get(8..10).unwrap_or("").parse::<u8>() else {
         return String::new();
     };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return String::new();
+    }
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -1217,7 +1230,33 @@ fn not_after_unix(rfc3339: &str) -> Option<u64> {
             secs = secs.saturating_add(h * 3600 + mi * 60 + s);
         }
     }
-    Some(secs)
+    let offset = tz_offset_secs(rfc3339).unwrap_or(0);
+    Some((secs as i64).saturating_sub(offset).max(0) as u64)
+}
+
+fn tz_offset_secs(rfc3339: &str) -> Option<i64> {
+    let t = rfc3339.find('T')?;
+    let tail = rfc3339.get(t + 1..)?;
+    if tail.ends_with('Z') || tail.ends_with('z') {
+        return Some(0);
+    }
+    let plus = tail.rfind('+');
+    let minus = tail.rfind('-').filter(|&i| i > 2);
+    let (sign, at) = match (plus, minus) {
+        (Some(i), None) => (1i64, i),
+        (None, Some(i)) => (-1i64, i),
+        (Some(p), Some(m)) if p > m => (1i64, p),
+        (Some(_), Some(m)) => (-1i64, m),
+        _ => return Some(0),
+    };
+    let off = tail.get(at + 1..)?;
+    let hh: i64 = off.get(..2)?.parse().ok()?;
+    let mm: i64 = if off.len() >= 5 {
+        off.get(3..5)?.parse().ok()?
+    } else {
+        off.get(2..4)?.parse().ok()?
+    };
+    Some(sign * (hh * 3600 + mm * 60))
 }
 
 fn tls_from_cert(item: &DynamicObject) -> TlsView {
@@ -2460,6 +2499,11 @@ mod tests {
         });
         assert_eq!(parse_xai_ids(&models_dev), vec!["grok-4.6"]);
         assert_eq!(format_expires("2027-03-18T15:51:14Z"), "18 Mar 2027");
+        assert!(format_expires("2027-00-18T15:51:14Z").is_empty());
+        assert_eq!(
+            not_after_unix("2099-03-18T15:51:14Z"),
+            not_after_unix("2099-03-18T15:51:14+00:00")
+        );
         let cert: DynamicObject = serde_json::from_value(serde_json::json!({
             "apiVersion": "cert-manager.io/v1",
             "kind": "Certificate",
@@ -2496,6 +2540,7 @@ mod tests {
         assert!(HTML.contains("/models"));
         assert!(HTML.contains("u.cpuHist || []"));
         assert!(HTML.contains("SPACE_STEPS"));
+        assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
         assert!(!HTML.contains("Request space"));
     }
 
