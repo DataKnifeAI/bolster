@@ -54,12 +54,10 @@ kubectl --context nprd-apps apply -f deploy/nprd-apps/ci-rbac.yaml
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
 
-Re-apply `ci-rbac.yaml` when GitOps `operator.yaml` Role grows. GitLab
-`hermes-deploy` must already hold every verb it grants on
-`bolster-operator` (Kubernetes RBAC escalation), including `delete` on
-services/PVCs/STS/ingress/NetworkPolicy plus get/update on
-serviceaccounts/roles/rolebindings. This Role stays out of kustomize;
-GitLab cannot grant itself. Do not grant secrets.
+Re-apply `ci-rbac.yaml` when operator SA/Role/RoleBinding grow. Those
+objects stay out of `kustomization.yaml`: GitLab `hermes-deploy` must not
+get roles/rolebindings/serviceaccounts (self-escalation) and cannot grant
+delete verbs it does not hold. Do not grant secrets.
 
 Nested TLS: overlay `certificate.yaml` is Let's Encrypt DNS-01
 `*.hermes.dataknife.net` via ClusterIssuer `letsencrypt-dns01` (already on
