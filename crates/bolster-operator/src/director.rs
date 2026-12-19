@@ -1368,13 +1368,13 @@ mod tests {
             .1;
         let stripped = space_config_yaml(yaml, "https://abcde.hermes.dataknife.net");
         let oauth = crate::authentik::DashboardOauth {
-            issuer: "https://auth.dataknife.net/application/o/hermes-abcde/".into(),
+            issuer: "https://idp.example.test/application/o/hermes-abcde/".into(),
             client_id: "hermes-abcde-webapp".into(),
             scopes: vec!["openid".into(), "profile".into(), "email".into()],
         };
         let out = inject_self_hosted_oauth(&stripped, &oauth);
         assert!(out.contains("public_url: https://abcde.hermes.dataknife.net"));
-        assert!(out.contains("issuer: https://auth.dataknife.net/application/o/hermes-abcde/"));
+        assert!(out.contains("issuer: https://idp.example.test/application/o/hermes-abcde/"));
         assert!(out.contains("client_id: hermes-abcde-webapp"));
         assert!(out.contains("provider: self-hosted"));
         assert!(!out.contains("client_id: hermes-webapp"));
@@ -1482,10 +1482,12 @@ mod tests {
         assert!(gitops.contains("10.42.0.0/16"));
         assert!(!gitops.contains("10.0.0.0/8"));
         assert!(gitops.contains("AUTHENTIK_URL"));
-        assert!(gitops.contains("https://auth.dataknife.net"));
         assert!(gitops.contains("name: bolster-authentik"));
         assert!(gitops.contains("optional: true"));
-        assert!(gitops.contains("BOLSTER_OIDC_USERS"));
+        assert!(gitops.contains("key: AUTHENTIK_URL"));
+        assert!(gitops.contains("key: AUTHENTIK_TOKEN"));
+        assert!(!gitops.contains("https://auth.dataknife.net"));
+        assert!(!gitops.contains("BOLSTER_OIDC_USERS"));
         assert!(!gitops.contains("AUTHENTIK_TOKEN:"));
         assert!(!gitops.to_ascii_lowercase().contains("friday"));
         assert!(gitops.contains("rke2-traefik"));

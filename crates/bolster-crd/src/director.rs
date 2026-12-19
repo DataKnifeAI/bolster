@@ -31,6 +31,9 @@ mod tests {
         assert!(OPERATOR.contains("AUTHENTIK_URL"));
         assert!(OPERATOR.contains("name: bolster-authentik"));
         assert!(OPERATOR.contains("optional: true"));
+        assert!(OPERATOR.contains("key: AUTHENTIK_URL"));
+        assert!(!OPERATOR.contains("https://auth.dataknife.net"));
+        assert!(!OPERATOR.contains("BOLSTER_OIDC_USERS"));
         assert!(!OPERATOR.to_ascii_lowercase().contains("friday"));
     }
 
