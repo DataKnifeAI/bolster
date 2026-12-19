@@ -82,7 +82,8 @@ SSO).
 - [ ] Director Authentik app (group-gated)
 - [x] Request space clones STS + hash Ingress + `{name}-config` (1-user `lee`)
 - [x] Overlay Slice 0 STS is clone template (`replicas: 0`); no apex Ingress
-- [ ] Request space creates `Agent` and binds this SSO user
+- [x] Request space / extra-space reconcile ensures Authentik OIDC (`hermes-<hash>`) and writes `dashboard.oauth.self_hosted` (1-user `lee`; no Agent CR)
+- [ ] Request space creates `Agent` CR (SSO bind is operator Authentik ensure above)
 
 ### Slice 1 — Inferge on the gateway
 
@@ -111,8 +112,8 @@ SSO).
 
 - [ ] `runtime: hermes` creates/owns StatefulSet + PVC `/opt/data` + Service 9120
 - [ ] ConfigMap (webapp `public_url`, trusted proxies) + envFrom secret
-- [ ] When `spec.auth.mode: oidc`, ensure Authentik app and write
-      `dashboard.oauth.self_hosted` (issuer, client_id, scopes)
+- [x] When extra-space Request / reconcile runs, ensure Authentik app and write
+      `dashboard.oauth.self_hosted` (issuer, client_id, scopes). Agent CR path still pending.
 - [ ] Ingress or HTTPRoute from `common.gateway`
 - [ ] Wire `baseUrl` or secret bundles (vLLM, Cursor key, xAI)
 - [ ] Document Billet as out-of-cluster inference option
