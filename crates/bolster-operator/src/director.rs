@@ -1076,17 +1076,28 @@ mod tests {
         let sts = include_str!("../../../deploy/nprd-apps/statefulset.yaml");
         assert!(svc.contains("bolster.dataknife.ai/space: gateway"));
         assert!(sts.contains("bolster.dataknife.ai/space: gateway"));
-        let rbac = include_str!("../../../deploy/nprd-apps/operator.yaml");
+        let gitops = include_str!("../../../deploy/nprd-apps/operator.yaml");
+        assert!(gitops.contains("BOLSTER_DEFAULT_OWNER"));
+        assert!(gitops.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
+        assert!(gitops.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
+        assert!(gitops.contains("10.42.0.0/16"));
+        assert!(!gitops.contains("10.0.0.0/8"));
+        assert!(gitops.contains("rke2-traefik"));
+        assert!(gitops.contains("name: director-ingress"));
+        assert!(!gitops.contains("kind: Role"));
+        let kust = include_str!("../../../deploy/nprd-apps/kustomization.yaml");
+        assert!(!kust.contains("ci-rbac.yaml"));
+        assert!(!kust.contains("operator-rbac.yaml"));
+        let deploy = include_str!("../../../deploy/nprd-apps/ci-rbac.yaml");
+        assert!(!deploy.contains("resources: [\"secrets\"]"));
+        assert!(!deploy.contains("resources: [\"serviceaccounts\"]"));
+        assert!(!deploy.contains("resources: [\"roles\", \"rolebindings\"]"));
+        let rbac = include_str!("../../../deploy/nprd-apps/operator-rbac.yaml");
+        assert!(rbac.contains("kind: Role"));
+        assert!(rbac.contains("name: bolster-operator"));
         assert!(rbac.contains("persistentvolumeclaims"));
         assert!(rbac.contains("configmaps"));
         assert!(rbac.contains("resources: [\"services\"]"));
-        assert!(rbac.contains("BOLSTER_DEFAULT_OWNER"));
-        assert!(rbac.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
-        assert!(rbac.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
-        assert!(rbac.contains("10.42.0.0/16"));
-        assert!(!rbac.contains("10.0.0.0/8"));
-        assert!(rbac.contains("rke2-traefik"));
-        assert!(rbac.contains("name: director-ingress"));
     }
 
     #[test]
