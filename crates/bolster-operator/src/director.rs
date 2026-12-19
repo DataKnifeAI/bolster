@@ -2119,6 +2119,9 @@ mod tests {
         assert!(HTML.contains("method: \"DELETE\""));
         assert!(HTML.contains("s.web || s.url"));
         assert!(HTML.contains("if (!w) location.href"));
+        assert!(HTML.contains("s.kind !== \"template\" && (auditFilter"));
+        assert!(HTML.contains("No spaces yet"));
+        assert!(HTML.contains("data-sizes class=\"fields\""));
     }
 
     #[test]

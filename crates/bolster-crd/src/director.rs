@@ -108,5 +108,12 @@ mod tests {
         assert!(HTML.contains("data-size-req"));
         assert!(HTML.contains("class=\"audit-h\""));
         assert!(HTML.contains("function esc("));
+        assert!(HTML.contains("s.kind !== \"template\" && (auditFilter"));
+        assert!(HTML.contains("No spaces yet"));
+        assert!(!HTML.contains("No rows"));
+        assert!(HTML.contains("data-sizes class=\"fields\""));
+        assert!(HTML.contains("Hard top is Limit"));
+        assert!(HTML.contains("sizes-rule"));
+        assert!(HTML.contains("<summary>Template settings</summary>"));
     }
 }
