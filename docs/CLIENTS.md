@@ -106,8 +106,8 @@ Self-service is [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIREC
 GitOps once is `AgentClass` + `AgentFleet`. Users SSO, **Request space**,
 start/stop, open Hermes Web / Hermes Desktop. List titles are **Hermes -
 \<hash\>**. Owner is the IdP username at request time. Isolation is one owner
-per space URL. Request and start/stop are **501 until director SSO**. Delete
-and size-increase are chrome-only until those APIs exist.
+per space URL. List / request / start-stop / delete / size hit live STS (1-user,
+`BOLSTER_DEFAULT_OWNER=lee`, until director SSO).
 
 After cutover the machine URL is `https://<hash>.hermes.dataknife.net`
 (`nprd-apps/hermes/gateway` → `db121`). Slice 0 still publishes

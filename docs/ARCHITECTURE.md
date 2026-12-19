@@ -68,7 +68,8 @@ DependencyBundle  SandboxProfile  RuntimeAdapter
 - Director HTTP at `https://bolster.dataknife.net` (operator SSA Ingress,
   Traefik default wildcard). Chrome:
   [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
-  Request/start/stop are 501 until director SSO.
+  List / request / start-stop / delete / size mutate live STS (1-user until
+  director SSO; default owner `lee`).
 - CRDs in group `bolster.dataknife.ai` (provisional; reconcile is M1)
 - Per durable agent (Slice 0 is GitOps STS; later from `Agent`): StatefulSet
   (`nousresearch/hermes-agent`, `gateway run`), PVC `/opt/data`, Service

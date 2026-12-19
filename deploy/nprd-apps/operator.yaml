@@ -37,6 +37,10 @@ spec:
               value: hermes
             - name: BOLSTER_DIRECTOR_BIND
               value: 0.0.0.0:8080
+            - name: BOLSTER_DEFAULT_OWNER
+              value: lee
+            - name: BOLSTER_DIRECTOR_MUTATE_CIDRS
+              value: 192.168.14.0/24
           ports:
             - name: http
               containerPort: 8080
@@ -61,3 +65,48 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bolster-operator
+  namespace: hermes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bolster-operator
+  namespace: hermes
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bolster-operator
+  namespace: hermes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bolster-operator
+subjects:
+  - kind: ServiceAccount
+    name: bolster-operator
+    namespace: hermes

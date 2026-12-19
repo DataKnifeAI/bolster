@@ -8,31 +8,41 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use std::net::Ipv4Addr;
+
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use bolster_crd::{
-    oidc_backend_slug, space_hash, space_public_url, AgentRef, DIRECTOR_HTTP_PORT,
-    DIRECTOR_PUBLIC_HOST, DIRECTOR_SERVICE_NAME, DIRECTOR_SERVICE_PORT,
+    oidc_backend_slug, space_hash, space_ingress_host, space_public_url, AgentRef,
+    DIRECTOR_HTTP_PORT, DIRECTOR_PUBLIC_HOST, DIRECTOR_SERVICE_NAME, DIRECTOR_SERVICE_PORT,
 };
 use k8s_openapi::api::apps::v1::StatefulSet;
-use k8s_openapi::api::core::v1::Service;
+use k8s_openapi::api::core::v1::{ConfigMap, PersistentVolumeClaim, Service};
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
-use kube::api::{ListParams, Patch, PatchParams};
+use kube::api::{DeleteParams, ListParams, Patch, PatchParams, PostParams};
 use kube::{Api, Client};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::spaces::{
+    container_resources, default_settings, image_tag, is_hermes_gateway_sts, next_space_name,
+    pvc_name, requests_for, size_fits, size_from_limits, Settings, SizeReq, GATEWAY_APP,
+    OWNER_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_SECRET,
+};
 
 const HTML: &str = include_str!("../../../web/director.html");
 const FIELD_MANAGER: &str = "bolster-operator";
-const OWNER_ANNOTATION: &str = "bolster.dataknife.ai/owner";
 
 #[derive(Clone)]
 struct App {
     cluster: String,
     namespace: String,
+    owner: String,
+    mutate_cidrs: Vec<(u32, u32)>,
     client: Option<Client>,
 }
 
@@ -49,6 +59,22 @@ struct SpaceView {
     authentik: String,
     client: String,
     note: String,
+    replicas: i32,
+    cpu: String,
+    mem: String,
+    #[serde(rename = "diskCap")]
+    disk_cap: String,
+    size: String,
+    image: String,
+    created: String,
+}
+
+#[derive(Deserialize)]
+struct SizeBody {
+    #[serde(default)]
+    size: String,
+    #[serde(default)]
+    to: String,
 }
 
 pub async fn run() -> anyhow::Result<()> {
@@ -89,12 +115,80 @@ pub async fn ensure_once() -> anyhow::Result<()> {
 }
 
 fn router(app: App) -> Router {
+    let state = Arc::new(app);
     Router::new()
         .route("/", get(index))
         .route("/api/health", get(health))
+        .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/spaces", get(list_spaces).post(request_space))
+        .route("/api/spaces/{name}", delete(delete_space))
         .route("/api/spaces/{name}/toggle", post(toggle_space))
-        .with_state(Arc::new(app))
+        .route("/api/spaces/{name}/size", post(apply_size))
+        .route("/api/spaces/{name}/size-request", post(request_size))
+        .route("/api/size-requests/{id}/approve", post(approve_size))
+        .route("/api/size-requests/{id}/deny", post(deny_size))
+        .layer(middleware::from_fn_with_state(state.clone(), require_lan))
+        .with_state(state)
+}
+
+async fn require_lan(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    req: Request,
+    next: Next,
+) -> Response {
+    if req.method() == Method::GET {
+        return next.run(req).await;
+    }
+    if mutate_ok(&app, &headers) {
+        next.run(req).await
+    } else {
+        fail(
+            StatusCode::FORBIDDEN,
+            "mutations are LAN-only until director SSO",
+        )
+    }
+}
+
+fn parse_cidr(s: &str) -> Option<(u32, u32)> {
+    let (addr, bits) = s.trim().split_once('/')?;
+    let ip: Ipv4Addr = addr.parse().ok()?;
+    let bits: u32 = bits.parse().ok()?;
+    if bits > 32 {
+        return None;
+    }
+    let mask = if bits == 0 { 0 } else { !0u32 << (32 - bits) };
+    Some((u32::from(ip) & mask, mask))
+}
+
+fn parse_cidrs(raw: &str) -> Vec<(u32, u32)> {
+    raw.split(',').filter_map(parse_cidr).collect()
+}
+
+fn client_ipv4(headers: &HeaderMap) -> Option<Ipv4Addr> {
+    if let Some(ip) = headers
+        .get("x-real-ip")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse().ok())
+    {
+        return Some(ip);
+    }
+    let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
+    raw.split(',')
+        .rev()
+        .map(str::trim)
+        .find_map(|s| s.parse().ok())
+}
+
+fn mutate_ok(app: &App, headers: &HeaderMap) -> bool {
+    if app.mutate_cidrs.is_empty() {
+        return false;
+    }
+    let Some(ip) = client_ipv4(headers) else {
+        return false;
+    };
+    let n = u32::from(ip);
+    app.mutate_cidrs.iter().any(|(net, mask)| n & mask == *net)
 }
 
 async fn index() -> Html<&'static str> {
@@ -108,37 +202,128 @@ async fn health() -> Json<Value> {
     }))
 }
 
+fn fail(status: StatusCode, msg: impl ToString) -> Response {
+    (status, Json(json!({ "error": msg.to_string() }))).into_response()
+}
+
+fn spaces_ok(spaces: Vec<SpaceView>) -> Response {
+    Json(spaces).into_response()
+}
+
 async fn list_spaces(State(app): State<Arc<App>>) -> Response {
     match load_spaces(&app).await {
-        Ok(spaces) => Json(spaces).into_response(),
+        Ok(spaces) => spaces_ok(spaces),
         Err(err) => {
             tracing::error!(error = %err, "list spaces");
-            (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response()
+            fail(StatusCode::INTERNAL_SERVER_ERROR, err)
         }
     }
 }
 
-async fn request_space() -> Response {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        "Request space needs Agent reconcile (M3). Start/stop the live gateway from Spaces.",
-    )
-        .into_response()
+async fn get_settings(State(app): State<Arc<App>>) -> Response {
+    match load_settings(&app).await {
+        Ok(s) => Json(s).into_response(),
+        Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+    }
 }
 
-async fn toggle_space(Path(name): Path<String>) -> Response {
-    let _ = name;
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        "Start/stop waits on director SSO. Spaces list is live.",
-    )
-        .into_response()
+async fn put_settings(State(app): State<Arc<App>>, Json(body): Json<Settings>) -> Response {
+    match save_settings(&app, &body).await {
+        Ok(()) => Json(body).into_response(),
+        Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+    }
+}
+
+async fn request_space(State(app): State<Arc<App>>) -> Response {
+    match create_space(&app).await {
+        Ok(spaces) => spaces_ok(spaces),
+        Err(err) => {
+            tracing::error!(error = %err, "request space");
+            fail(StatusCode::BAD_GATEWAY, err)
+        }
+    }
+}
+
+async fn toggle_space(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+    match toggle(&app, &name).await {
+        Ok(spaces) => spaces_ok(spaces),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn delete_space(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+    match remove_space(&app, &name).await {
+        Ok(spaces) => spaces_ok(spaces),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn apply_size(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<SizeBody>,
+) -> Response {
+    let size = if body.size.is_empty() {
+        body.to
+    } else {
+        body.size
+    };
+    match set_size(&app, &name, &size).await {
+        Ok(spaces) => spaces_ok(spaces),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn request_size(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<SizeBody>,
+) -> Response {
+    let to = if body.to.is_empty() {
+        body.size
+    } else {
+        body.to
+    };
+    match add_size_request(&app, &name, &to).await {
+        Ok(s) => Json(s).into_response(),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn approve_size(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    match resolve_size_request(&app, &id, true).await {
+        Ok(s) => Json(s).into_response(),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn deny_size(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+    match resolve_size_request(&app, &id, false).await {
+        Ok(s) => Json(s).into_response(),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+fn status_for(err: &anyhow::Error) -> StatusCode {
+    let m = err.to_string();
+    if m.contains("not found") {
+        StatusCode::NOT_FOUND
+    } else if m.contains("cannot delete") || m.contains("increases only") || m.contains("already") {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::BAD_GATEWAY
+    }
 }
 
 impl App {
     async fn from_env() -> Self {
         let cluster = std::env::var("BOLSTER_CLUSTER").unwrap_or_else(|_| "nprd-apps".into());
         let namespace = std::env::var("BOLSTER_NAMESPACE").unwrap_or_else(|_| "hermes".into());
+        let owner = std::env::var("BOLSTER_DEFAULT_OWNER").unwrap_or_else(|_| "lee".into());
+        let mutate_cidrs = parse_cidrs(
+            &std::env::var("BOLSTER_DIRECTOR_MUTATE_CIDRS")
+                .unwrap_or_else(|_| "192.168.14.0/24".into()),
+        );
         let client = match Client::try_default().await {
             Ok(c) => Some(c),
             Err(err) => {
@@ -149,30 +334,42 @@ impl App {
         Self {
             cluster,
             namespace,
+            owner,
+            mutate_cidrs,
             client,
+        }
+    }
+
+    fn agent<'a>(&'a self, name: &'a str) -> AgentRef<'a> {
+        AgentRef {
+            cluster: &self.cluster,
+            namespace: &self.namespace,
+            name,
         }
     }
 }
 
+async fn kube(app: &App) -> anyhow::Result<Client> {
+    app.client
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("kube client unavailable"))
+}
+
 async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
-    let Some(client) = app.client.clone() else {
-        anyhow::bail!("kube client unavailable");
-    };
-    let sts: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
-    let list = sts
-        .list(&ListParams::default().labels("app.kubernetes.io/name=hermes-gateway"))
-        .await?;
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client, &app.namespace);
+    let list = sts_api.list(&ListParams::default()).await?;
     let mut out = Vec::new();
     for item in list {
+        if !is_hermes_gateway_sts(&item) {
+            continue;
+        }
         let name = item.metadata.name.clone().unwrap_or_default();
         if name.is_empty() {
             continue;
         }
-        let agent = AgentRef {
-            cluster: &app.cluster,
-            namespace: &app.namespace,
-            name: &name,
-        };
+        let agent = app.agent(&name);
         let hash = space_hash(agent);
         let slug = oidc_backend_slug(agent);
         let replicas = item.spec.as_ref().and_then(|s| s.replicas).unwrap_or(0);
@@ -195,31 +392,408 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             .and_then(|a| a.get(OWNER_ANNOTATION).cloned())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| {
-                if name == "gateway" {
-                    "lee".into()
+                if name == SLICE0_NAME {
+                    app.owner.clone()
                 } else {
                     String::new()
                 }
             });
+        let (cpu, mem, _) = container_resources(&item);
+        let size = item
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|a| a.get(SIZE_ANNOTATION).cloned())
+            .filter(|s| matches!(s.as_str(), "small" | "medium" | "large"))
+            .unwrap_or_else(|| size_from_limits(&cpu, &mem).into());
+        let disk_cap = match pvc_api.get(&pvc_name(&name)).await {
+            Ok(pvc) => pvc
+                .spec
+                .and_then(|s| s.resources)
+                .and_then(|r| r.requests)
+                .and_then(|m| m.get("storage").cloned())
+                .map(|q| q.0)
+                .unwrap_or_else(|| "10Gi".into()),
+            Err(_) => "10Gi".into(),
+        };
+        let created = item
+            .metadata
+            .creation_timestamp
+            .as_ref()
+            .map(|t| t.0.format("%Y-%m-%d").to_string())
+            .unwrap_or_else(|| "—".into());
+        let last = if replicas <= 0 { "stopped" } else { "live" };
         out.push(SpaceView {
             url: space_public_url(agent),
             authentik: slug.clone(),
             client: format!("{slug}-webapp"),
-            note: if name == "gateway" {
+            note: if name == SLICE0_NAME {
                 "Slice 0. Ingress host is the hash only. Label Friday locally.".into()
             } else {
-                String::new()
+                "Ingress host is the hash only. Label Friday locally.".into()
             },
+            replicas,
+            cpu,
+            mem,
+            disk_cap,
+            size,
+            image: image_tag(&item),
+            created,
             name,
             hash,
             slug,
             owner,
             phase: phase.into(),
             pvc: "cluster".into(),
-            last: "live".into(),
+            last: last.into(),
         });
     }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
+}
+
+async fn toggle(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    let replicas = item.spec.as_ref().and_then(|s| s.replicas).unwrap_or(0);
+    let dest = if replicas <= 0 { 1 } else { 0 };
+    sts_api
+        .patch(
+            name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "spec": { "replicas": dest } })),
+        )
+        .await?;
+    load_spaces(app).await
+}
+
+async fn remove_space(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
+    anyhow::ensure!(
+        name != SLICE0_NAME && name != DIRECTOR_SERVICE_NAME,
+        "cannot delete Slice 0 gateway"
+    );
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    let dp = DeleteParams::default();
+    require_gone(sts_api.delete(name, &dp).await)?;
+    let svc: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
+    warn_unless_gone("service", name, svc.delete(name, &dp).await);
+    let ing: Api<Ingress> = Api::namespaced(client.clone(), &app.namespace);
+    warn_unless_gone("ingress", name, ing.delete(name, &dp).await);
+    let pvc: Api<PersistentVolumeClaim> = Api::namespaced(client, &app.namespace);
+    warn_unless_gone(
+        "pvc",
+        &pvc_name(name),
+        pvc.delete(&pvc_name(name), &dp).await,
+    );
+    load_spaces(app).await
+}
+
+fn is_not_found(err: &kube::Error) -> bool {
+    matches!(err, kube::Error::Api(status) if status.code == 404)
+}
+
+fn require_gone<T>(res: Result<T, kube::Error>) -> anyhow::Result<()> {
+    match res {
+        Ok(_) => Ok(()),
+        Err(err) if is_not_found(&err) => Ok(()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn warn_unless_gone<T>(kind: &str, name: &str, res: Result<T, kube::Error>) {
+    if let Err(err) = res {
+        if !is_not_found(&err) {
+            tracing::warn!(kind, name, error = %err, "delete leftover failed");
+        }
+    }
+}
+
+async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let gateway = sts_api.get(SLICE0_NAME).await?;
+    anyhow::ensure!(
+        is_hermes_gateway_sts(&gateway),
+        "gateway STS is not a Hermes space"
+    );
+    let existing = load_spaces(app).await?;
+    let names: Vec<String> = existing.iter().map(|s| s.name.clone()).collect();
+    let mut taken = names.clone();
+    let mut name = next_space_name(&taken);
+    loop {
+        let agent = app.agent(&name);
+        let hash = space_hash(agent);
+        if existing.iter().any(|s| s.hash == hash) {
+            taken.push(name.clone());
+            name = next_space_name(&taken);
+            continue;
+        }
+        break;
+    }
+    let body = clone_sts(&gateway, &app.namespace, &name, &app.owner)?;
+    sts_api.create(&PostParams::default(), &body).await?;
+    let svc: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
+    svc.create(
+        &PostParams::default(),
+        &serde_json::from_value(space_service(&app.namespace, &name))?,
+    )
+    .await?;
+    let host = space_ingress_host(app.agent(&name));
+    let ing: Api<Ingress> = Api::namespaced(client, &app.namespace);
+    ing.create(
+        &PostParams::default(),
+        &serde_json::from_value(space_ingress(&app.namespace, &name, &host))?,
+    )
+    .await?;
+    load_spaces(app).await
+}
+
+fn clone_sts(
+    src: &StatefulSet,
+    namespace: &str,
+    name: &str,
+    owner: &str,
+) -> anyhow::Result<StatefulSet> {
+    let mut v = serde_json::to_value(src)?;
+    v["metadata"] = json!({
+        "name": name,
+        "namespace": namespace,
+        "labels": {
+            "app.kubernetes.io/name": GATEWAY_APP,
+            "app.kubernetes.io/part-of": "bolster",
+            SPACE_LABEL: name,
+        },
+        "annotations": {
+            OWNER_ANNOTATION: owner,
+        }
+    });
+    v["status"] = Value::Null;
+    v["spec"]["serviceName"] = json!(name);
+    v["spec"]["replicas"] = json!(1);
+    v["spec"]["selector"]["matchLabels"][SPACE_LABEL] = json!(name);
+    v["spec"]["template"]["metadata"]["labels"][SPACE_LABEL] = json!(name);
+    Ok(serde_json::from_value(v)?)
+}
+
+fn space_service(namespace: &str, name: &str) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/name": GATEWAY_APP,
+                "app.kubernetes.io/part-of": "bolster",
+                SPACE_LABEL: name,
+            }
+        },
+        "spec": {
+            "selector": {
+                "app.kubernetes.io/name": GATEWAY_APP,
+                SPACE_LABEL: name,
+            },
+            "ports": [{
+                "name": "webapp",
+                "port": 9120,
+                "targetPort": "webapp",
+            }]
+        }
+    })
+}
+
+fn space_ingress(namespace: &str, name: &str, host: &str) -> Value {
+    json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "Ingress",
+        "metadata": {
+            "name": name,
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/name": GATEWAY_APP,
+                "app.kubernetes.io/part-of": "bolster",
+                SPACE_LABEL: name,
+            }
+        },
+        "spec": {
+            "ingressClassName": "traefik",
+            "tls": [{
+                "hosts": [host],
+                "secretName": SPACE_TLS_SECRET,
+            }],
+            "rules": [{
+                "host": host,
+                "http": {
+                    "paths": [{
+                        "path": "/",
+                        "pathType": "Prefix",
+                        "backend": {
+                            "service": {
+                                "name": name,
+                                "port": { "number": 9120 }
+                            }
+                        }
+                    }]
+                }
+            }]
+        }
+    })
+}
+
+async fn set_size(app: &App, name: &str, size: &str) -> anyhow::Result<Vec<SpaceView>> {
+    let settings = load_settings(app).await?;
+    let tpl = settings
+        .templates
+        .get(size)
+        .ok_or_else(|| anyhow::anyhow!("unknown size {size}"))?
+        .clone();
+    anyhow::ensure!(size_fits(&settings, size), "{size} over hard top");
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    let (_, _, cname) = container_resources(&item);
+    let (req_cpu, req_mem) = requests_for(size);
+    sts_api
+        .patch(
+            name,
+            &PatchParams::default(),
+            &Patch::Strategic(json!({
+                "metadata": { "annotations": { SIZE_ANNOTATION: size } },
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [{
+                                "name": cname,
+                                "resources": {
+                                    "limits": { "cpu": tpl.cpu, "memory": tpl.mem },
+                                    "requests": { "cpu": req_cpu, "memory": req_mem }
+                                }
+                            }]
+                        }
+                    }
+                }
+            })),
+        )
+        .await?;
+    load_spaces(app).await
+}
+
+async fn add_size_request(app: &App, name: &str, to: &str) -> anyhow::Result<Settings> {
+    let spaces = load_spaces(app).await?;
+    let space = spaces
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| anyhow::anyhow!("{name} not found"))?;
+    let mut settings = load_settings(app).await?;
+    anyhow::ensure!(size_fits(&settings, to), "{to} over hard top");
+    let order = ["small", "medium", "large"];
+    let from_i = order.iter().position(|s| *s == space.size).unwrap_or(0);
+    let to_i = order
+        .iter()
+        .position(|s| *s == to)
+        .ok_or_else(|| anyhow::anyhow!("unknown size {to}"))?;
+    anyhow::ensure!(to_i > from_i, "increases only");
+    if settings
+        .size_reqs
+        .iter()
+        .any(|r| r.kind == "space" && r.name == name && r.status == "pending")
+    {
+        anyhow::bail!("already pending");
+    }
+    settings.size_reqs.push(SizeReq {
+        id: format!("r-{}", millis_id()),
+        kind: "space".into(),
+        name: name.into(),
+        from: space.size.clone(),
+        to: to.into(),
+        by: app.owner.clone(),
+        status: "pending".into(),
+    });
+    save_settings(app, &settings).await?;
+    Ok(settings)
+}
+
+fn millis_id() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(1)
+}
+
+async fn resolve_size_request(app: &App, id: &str, approve: bool) -> anyhow::Result<Settings> {
+    let mut settings = load_settings(app).await?;
+    let (name, to) = {
+        let req = settings
+            .size_reqs
+            .iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| anyhow::anyhow!("{id} not found"))?;
+        anyhow::ensure!(req.status == "pending", "{id} already {}", req.status);
+        (req.name.clone(), req.to.clone())
+    };
+    if approve {
+        set_size(app, &name, &to).await?;
+        settings = load_settings(app).await?;
+    }
+    let req = settings
+        .size_reqs
+        .iter_mut()
+        .find(|r| r.id == id)
+        .ok_or_else(|| anyhow::anyhow!("{id} not found"))?;
+    anyhow::ensure!(req.status == "pending", "{id} already {}", req.status);
+    req.status = if approve { "approved" } else { "denied" }.into();
+    save_settings(app, &settings).await?;
+    Ok(settings)
+}
+
+async fn load_settings(app: &App) -> anyhow::Result<Settings> {
+    let client = kube(app).await?;
+    let cm: Api<ConfigMap> = Api::namespaced(client, &app.namespace);
+    match cm.get(SETTINGS_CM).await {
+        Ok(obj) => {
+            let raw = obj
+                .data
+                .as_ref()
+                .and_then(|d| d.get("state"))
+                .cloned()
+                .unwrap_or_default();
+            if raw.is_empty() {
+                Ok(default_settings())
+            } else {
+                serde_json::from_str(&raw).map_err(|err| err.into())
+            }
+        }
+        Err(err) if is_not_found(&err) => Ok(default_settings()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+async fn save_settings(app: &App, settings: &Settings) -> anyhow::Result<()> {
+    let client = kube(app).await?;
+    let cm: Api<ConfigMap> = Api::namespaced(client, &app.namespace);
+    let body: ConfigMap = serde_json::from_value(json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": SETTINGS_CM,
+            "namespace": app.namespace,
+            "labels": { "app.kubernetes.io/part-of": "bolster" },
+        },
+        "data": { "state": serde_json::to_string(settings)? }
+    }))?;
+    cm.patch(
+        SETTINGS_CM,
+        &PatchParams::apply(FIELD_MANAGER).force(),
+        &Patch::Apply(body),
+    )
+    .await?;
+    Ok(())
 }
 
 async fn ensure(app: &App) -> anyhow::Result<()> {
@@ -390,5 +964,64 @@ mod tests {
     fn html_is_baked_into_operator() {
         assert!(HTML.contains("<title>Bolster · Director</title>"));
         assert!(HTML.contains("fetch(\"/api/spaces\")"));
+        assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(name) + \"/toggle\""));
+        assert!(!HTML.contains("throw new Error(\"empty\")"));
+        assert!(HTML.contains("method: \"DELETE\""));
+    }
+
+    #[test]
+    fn extra_space_service_is_isolated() {
+        let svc = space_service("hermes", "space-1");
+        assert_eq!(svc["spec"]["selector"][SPACE_LABEL], "space-1");
+        assert_eq!(
+            svc["spec"]["selector"]["app.kubernetes.io/name"],
+            GATEWAY_APP
+        );
+        let ing = space_ingress("hermes", "space-1", "abcde.hermes.dataknife.net");
+        assert_eq!(ing["spec"]["tls"][0]["secretName"], SPACE_TLS_SECRET);
+        assert!(!ing.to_string().to_ascii_lowercase().contains("friday"));
+    }
+
+    #[test]
+    fn overlay_isolates_gateway_service() {
+        let svc = include_str!("../../../deploy/nprd-apps/service.yaml");
+        let sts = include_str!("../../../deploy/nprd-apps/statefulset.yaml");
+        assert!(svc.contains("bolster.dataknife.ai/space: gateway"));
+        assert!(sts.contains("bolster.dataknife.ai/space: gateway"));
+        let rbac = include_str!("../../../deploy/nprd-apps/operator.yaml");
+        assert!(rbac.contains("persistentvolumeclaims"));
+        assert!(rbac.contains("configmaps"));
+        assert!(rbac.contains("resources: [\"services\"]"));
+        assert!(rbac.contains("BOLSTER_DEFAULT_OWNER"));
+        assert!(rbac.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
+    }
+
+    #[test]
+    fn mutations_are_lan_only() {
+        let app = App {
+            cluster: "nprd-apps".into(),
+            namespace: "hermes".into(),
+            owner: "lee".into(),
+            mutate_cidrs: parse_cidrs("192.168.14.0/24"),
+            client: None,
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("x-real-ip", "192.168.14.10".parse().unwrap());
+        assert!(mutate_ok(&app, &headers));
+        headers.clear();
+        headers.insert("x-forwarded-for", "8.8.8.8, 192.168.14.10".parse().unwrap());
+        assert!(mutate_ok(&app, &headers));
+        headers.insert("x-forwarded-for", "192.168.14.10, 8.8.8.8".parse().unwrap());
+        assert!(!mutate_ok(&app, &headers));
+        headers.clear();
+        headers.insert("x-forwarded-for", "8.8.8.8".parse().unwrap());
+        assert!(!mutate_ok(&app, &headers));
+        assert!(!mutate_ok(&app, &HeaderMap::new()));
+        let closed = App {
+            mutate_cidrs: Vec::new(),
+            ..app.clone()
+        };
+        headers.insert("x-forwarded-for", "192.168.14.10".parse().unwrap());
+        assert!(!mutate_ok(&closed, &headers));
     }
 }

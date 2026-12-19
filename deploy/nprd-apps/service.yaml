@@ -6,6 +6,7 @@ metadata:
 spec:
   selector:
     app.kubernetes.io/name: hermes-gateway
+    bolster.dataknife.ai/space: gateway
   ports:
     - name: webapp
       port: 9120

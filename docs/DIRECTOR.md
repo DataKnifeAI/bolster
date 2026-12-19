@@ -41,9 +41,14 @@ slug, `client_id`, Ingress host, or `metadata.name`.
 | Fleet | admin | Unattended workers (spin / start / stop / delete); size under Settings |
 
 Request binds `preferred_username` immediately. No Claim control. One director
-Authentik app (group-gated); each space still gets `hermes-<hash>`. Request
-and start/stop are **501 until director SSO**. Delete and size-increase are
-chrome-only until those APIs exist.
+Authentik app (group-gated); each space still gets `hermes-<hash>`. Slice 0 is
+1-user: list / request / start-stop / delete / size hit live StatefulSets.
+Owner defaults to `BOLSTER_DEFAULT_OWNER` (`lee`) until director SSO. Mutations
+are LAN-only (`BOLSTER_DIRECTOR_MUTATE_CIDRS`, default `192.168.14.0/24` via
+Traefik `X-Real-Ip` or the last `X-Forwarded-For` hop) — that is not director
+SSO. Traefik must overwrite those headers. Delete refuses Slice 0 `gateway`.
+Extra spaces get `bolster.dataknife.ai/space` so they do not join the gateway
+Service.
 
 Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**
 (monitor glyph), labels on hover. Official girl mark is the same for both
