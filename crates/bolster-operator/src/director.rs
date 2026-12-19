@@ -341,10 +341,8 @@ impl App {
             &std::env::var("BOLSTER_DIRECTOR_MUTATE_CIDRS")
                 .unwrap_or_else(|_| "192.168.14.0/24".into()),
         );
-        let trusted_proxies = parse_cidrs(
-            &std::env::var("BOLSTER_DIRECTOR_TRUSTED_PROXIES")
-                .unwrap_or_else(|_| "10.0.0.0/8".into()),
-        );
+        let trusted_proxies =
+            parse_cidrs(&std::env::var("BOLSTER_DIRECTOR_TRUSTED_PROXIES").unwrap_or_default());
         let client = match Client::try_default().await {
             Ok(c) => Some(c),
             Err(err) => {
@@ -1017,19 +1015,23 @@ mod tests {
         assert!(rbac.contains("BOLSTER_DEFAULT_OWNER"));
         assert!(rbac.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
         assert!(rbac.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
+        assert!(rbac.contains("10.42.0.0/16"));
+        assert!(!rbac.contains("10.0.0.0/8"));
+        assert!(rbac.contains("rke2-traefik"));
+        assert!(rbac.contains("name: director-ingress"));
     }
 
     #[test]
     fn mutations_are_lan_only() {
         let lan: Ipv4Addr = "192.168.14.10".parse().unwrap();
-        let proxy: Ipv4Addr = "10.1.2.3".parse().unwrap();
+        let proxy: Ipv4Addr = "10.42.1.9".parse().unwrap();
         let public: Ipv4Addr = "8.8.8.8".parse().unwrap();
         let app = App {
             cluster: "nprd-apps".into(),
             namespace: "hermes".into(),
             owner: "lee".into(),
             mutate_cidrs: parse_cidrs("192.168.14.0/24"),
-            trusted_proxies: parse_cidrs("10.0.0.0/8"),
+            trusted_proxies: parse_cidrs("10.42.0.0/16"),
             client: None,
         };
         let empty = HeaderMap::new();
@@ -1044,6 +1046,8 @@ mod tests {
         assert!(!mutate_ok(&app, proxy, &headers));
         headers.insert("x-forwarded-for", "192.168.14.10".parse().unwrap());
         assert!(!mutate_ok(&app, public, &headers));
+        let other_pod: Ipv4Addr = "10.1.2.3".parse().unwrap();
+        assert!(!mutate_ok(&app, other_pod, &headers));
         assert!(!mutate_ok(&app, proxy, &empty));
         let closed = App {
             mutate_cidrs: Vec::new(),

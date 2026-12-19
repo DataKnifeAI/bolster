@@ -42,7 +42,10 @@ spec:
             - name: BOLSTER_DIRECTOR_MUTATE_CIDRS
               value: 192.168.14.0/24
             - name: BOLSTER_DIRECTOR_TRUSTED_PROXIES
-              value: 10.0.0.0/8
+              # RKE2 pod CIDR. Empty env denies the Traefik XFF path.
+              # director-ingress NetworkPolicy is the in-cluster gate
+              # (kube-system/rke2-traefik only), not this CIDR alone.
+              value: 10.42.0.0/16
           ports:
             - name: http
               containerPort: 8080
@@ -112,3 +115,31 @@ subjects:
   - kind: ServiceAccount
     name: bolster-operator
     namespace: hermes
+---
+# In-cluster gate for director mutations. App-level trusted proxies is
+# 10.42.0.0/16 (RKE2 pods); this policy is what stops other pods spoofing
+# X-Forwarded-For. Same Traefik + LAN shape as gateway-ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: director-ingress
+  namespace: hermes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bolster-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rke2-traefik
+        - ipBlock:
+            cidr: 192.168.14.0/24
+      ports:
+        - protocol: TCP
+          port: 8080
