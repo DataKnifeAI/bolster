@@ -53,9 +53,10 @@ whose last `X-Forwarded-For` hop is on the LAN. `X-Real-Ip` is ignored. In-clust
 pods are not trusted by CIDR — GitOps `director-ingress` allows only
 `kube-system`/`rke2-traefik` plus the LAN. That is not director SSO. Delete refuses Slice 0 `gateway`. Toggle refuses stop on Slice 0. Settings ConfigMap writes use `resourceVersion` replace, not force SSA.
 Extra spaces get `bolster.dataknife.ai/space` so they do not join the gateway
-Service. Request space also writes `{name}-config` with hash `public_url` and
-no Slice 0 Authentik block (session token until `authentik-ensure`). Delete
-removes that ConfigMap. Overlay STS `gateway` is the clone template (`replicas:
+Service. Request space writes `{name}-config` with hash `public_url`, then the
+operator ensures Authentik (`hermes-<hash>-webapp`) and pins
+`dashboard.oauth.self_hosted`. Session token stays as fallback until Sign in is
+human-proven. Delete removes that ConfigMap. Overlay STS `gateway` is the clone template (`replicas:
 0`); overlay does not publish a Slice 0 Ingress. GitLab `deploy-gateway`
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 

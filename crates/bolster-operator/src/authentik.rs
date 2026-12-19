@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bolster_crd::{
     adopt_oidc_slug, occupancy_from_slugs, oidc_backend_slug, oidc_backend_slug_legacy,
-    AgentAuthMode, AgentRef, OidcDesired,
+    AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -321,7 +321,7 @@ impl Client {
         Ok(list.results.into_iter().find(|p| p.client_id == client_id))
     }
 
-    async fn list_application_slugs(&self) -> Result<Vec<String>, Error> {
+    pub async fn list_application_slugs(&self) -> Result<Vec<String>, Error> {
         let mut slugs = Vec::new();
         let mut page = 1u32;
         loop {
@@ -567,6 +567,37 @@ fn truncate_body(raw: &str) -> String {
 
 fn urlencoding_lite(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+/// Director Request space / extra-space reconcile. Env token, no secrets on argv.
+pub async fn ensure_space(
+    agent: AgentRef<'_>,
+    public_url: &str,
+    users: &[String],
+) -> Result<Ensured, Error> {
+    let client = Client::from_env()?;
+    let slugs = client.list_application_slugs().await?;
+    let slug_refs: Vec<&str> = slugs.iter().map(String::as_str).collect();
+    let chosen = adopt_oidc_slug(agent, &slug_refs);
+    let spec = AgentAuthSpec {
+        mode: AgentAuthMode::Oidc,
+        public_url: Some(public_url.to_string()),
+        allowed_users: users
+            .iter()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .collect(),
+        client_id: Some(format!("{chosen}-webapp")),
+        application_slug: Some(chosen.clone()),
+        application_name: Some(agent.name.to_string()),
+    };
+    let five = oidc_backend_slug(agent);
+    let sixteen = oidc_backend_slug_legacy(agent);
+    let taken = occupancy_from_slugs(&slugs, &[chosen.as_str(), five.as_str(), sixteen.as_str()]);
+    let desired = spec
+        .desired_oidc(agent, &taken)?
+        .expect("oidc mode always yields a desired client");
+    client.ensure(&desired).await
 }
 
 /// `bolster-operator authentik-ensure` — env in, no secrets on argv.

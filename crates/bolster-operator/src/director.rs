@@ -89,6 +89,7 @@ pub async fn run() -> anyhow::Result<()> {
         if let Err(err) = ensure(&app).await {
             tracing::warn!(error = %err, "director ensure failed; serving anyway");
         }
+        ensure_extra_spaces_oidc(&app).await;
         let bg = app.clone();
         tokio::spawn(async move {
             loop {
@@ -96,6 +97,7 @@ pub async fn run() -> anyhow::Result<()> {
                 if let Err(err) = ensure(&bg).await {
                     tracing::warn!(error = %err, "director ensure retry failed");
                 }
+                ensure_extra_spaces_oidc(&bg).await;
             }
         });
     } else {
@@ -583,22 +585,21 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     }
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
     let gateway_cm = cm_api.get(GATEWAY_CONFIG_CM).await?;
-    let yaml = gateway_cm
+    let src = gateway_cm
         .data
         .as_ref()
         .and_then(|d| d.get("config.yaml"))
         .ok_or_else(|| anyhow::anyhow!("{GATEWAY_CONFIG_CM} missing config.yaml"))?;
-    let public_url = space_public_url(app.agent(&name));
+    let agent = app.agent(&name);
+    let public_url = space_public_url(agent);
+    let mut yaml = space_config_yaml(src, &public_url);
+    yaml = maybe_pin_oauth(app, agent, &public_url, yaml).await?;
     let cm_name = space_config_name(&name);
     let body = clone_sts(&gateway, &app.namespace, &name, &app.owner, &cm_name)?;
     cm_api
         .create(
             &PostParams::default(),
-            &serde_json::from_value(space_config_cm(
-                &app.namespace,
-                &name,
-                &space_config_yaml(yaml, &public_url),
-            ))?,
+            &serde_json::from_value(space_config_cm(&app.namespace, &name, &yaml))?,
         )
         .await?;
     let dp = DeleteParams::default();
@@ -702,7 +703,102 @@ fn space_config_cm(namespace: &str, name: &str, yaml: &str) -> Value {
     })
 }
 
-/// Hash `public_url`; drop Slice 0 Authentik until `authentik-ensure` owns the space.
+fn authentik_token_present() -> bool {
+    std::env::var("AUTHENTIK_TOKEN")
+        .ok()
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+fn oidc_users(app: &App) -> Vec<String> {
+    match std::env::var("BOLSTER_OIDC_USERS") {
+        Ok(s) if !s.trim().is_empty() => s
+            .split(',')
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .collect(),
+        _ => vec![app.owner.clone()],
+    }
+}
+
+fn authentik_url() -> anyhow::Result<String> {
+    std::env::var("AUTHENTIK_URL").map_err(|_| anyhow::anyhow!("missing AUTHENTIK_URL"))
+}
+
+async fn ensure_extra_spaces_oidc(app: &App) {
+    if !authentik_token_present() {
+        tracing::debug!("AUTHENTIK_TOKEN unset; skip space OIDC");
+        return;
+    }
+    let spaces = match load_spaces(app).await {
+        Ok(s) => s,
+        Err(err) => {
+            tracing::warn!(error = %err, "list spaces for OIDC failed");
+            return;
+        }
+    };
+    for s in spaces {
+        if s.name == SLICE0_NAME {
+            continue;
+        }
+        if let Err(err) = pin_space_oidc(app, &s.name).await {
+            tracing::warn!(space = %s.name, error = %err, "space OIDC ensure failed");
+        }
+    }
+}
+
+async fn pin_space_oidc(app: &App, name: &str) -> anyhow::Result<()> {
+    let client = kube(app).await?;
+    let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
+    let cm_name = space_config_name(name);
+    let cm = cm_api.get(&cm_name).await?;
+    let src = cm
+        .data
+        .as_ref()
+        .and_then(|d| d.get("config.yaml"))
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
+    let agent = app.agent(name);
+    if src.contains("provider: self-hosted")
+        && src.contains("application/o/hermes-")
+        && !src.contains("application/o/hermes-webapp/")
+    {
+        return Ok(());
+    }
+    let public_url = space_public_url(agent);
+    let issuer_base = authentik_url()?;
+    let ensured = crate::authentik::ensure_space(agent, &public_url, &oidc_users(app)).await?;
+    let yaml = inject_self_hosted_oauth(
+        &space_config_yaml(&src, &public_url),
+        &ensured.dashboard_oauth(&issuer_base),
+    );
+    cm_api
+        .patch(
+            &cm_name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "data": { "config.yaml": yaml } })),
+        )
+        .await?;
+    let sts: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
+    sts.patch(
+        name,
+        &PatchParams::default(),
+        &Patch::Merge(json!({
+            "spec": {
+                "template": {
+                    "metadata": {
+                        "annotations": {
+                            "bolster.dataknife.ai/oidc": oidc_backend_slug(agent)
+                        }
+                    }
+                }
+            }
+        })),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Hash `public_url`; drop leftover Slice 0 Authentik, then pin this space's client.
 fn space_config_yaml(src: &str, public_url: &str) -> String {
     let mut out = String::new();
     let mut skip_until: Option<usize> = None;
@@ -734,6 +830,43 @@ fn space_config_yaml(src: &str, public_url: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+fn inject_self_hosted_oauth(yaml: &str, oauth: &crate::authentik::DashboardOauth) -> String {
+    if yaml.contains(&format!("client_id: {}", oauth.client_id)) {
+        return yaml.to_string();
+    }
+    let scopes = oauth.scopes.join(" ");
+    let block = format!(
+        "      oauth:\n        provider: self-hosted\n        self_hosted:\n          issuer: {}\n          client_id: {}\n          scopes: \"{scopes}\"\n",
+        oauth.issuer, oauth.client_id
+    );
+    if let Some((head, tail)) = yaml.split_once("    api_server:") {
+        format!("{head}{block}    api_server:{tail}")
+    } else {
+        yaml.to_string()
+    }
+}
+
+async fn maybe_pin_oauth(
+    app: &App,
+    agent: AgentRef<'_>,
+    public_url: &str,
+    yaml: String,
+) -> anyhow::Result<String> {
+    if !authentik_token_present() {
+        tracing::warn!(
+            space = %agent.name,
+            "AUTHENTIK_TOKEN unset; space stays session-token until secret bolster-authentik exists"
+        );
+        return Ok(yaml);
+    }
+    let issuer_base = authentik_url()?;
+    let ensured = crate::authentik::ensure_space(agent, public_url, &oidc_users(app)).await?;
+    Ok(inject_self_hosted_oauth(
+        &yaml,
+        &ensured.dashboard_oauth(&issuer_base),
+    ))
 }
 
 fn space_service(namespace: &str, name: &str) -> Value {
@@ -1216,6 +1349,37 @@ mod tests {
     }
 
     #[test]
+    fn extra_space_config_injects_hash_oidc() {
+        let src = include_str!("../../../deploy/nprd-apps/configmap.yaml");
+        let yaml = src
+            .split_once("config.yaml: |")
+            .expect("overlay config.yaml")
+            .1;
+        let stripped = space_config_yaml(yaml, "https://abcde.hermes.dataknife.net");
+        let oauth = crate::authentik::DashboardOauth {
+            issuer: "https://auth.dataknife.net/application/o/hermes-abcde/".into(),
+            client_id: "hermes-abcde-webapp".into(),
+            scopes: vec!["openid".into(), "profile".into(), "email".into()],
+        };
+        let out = inject_self_hosted_oauth(&stripped, &oauth);
+        assert!(out.contains("public_url: https://abcde.hermes.dataknife.net"));
+        assert!(out.contains("issuer: https://auth.dataknife.net/application/o/hermes-abcde/"));
+        assert!(out.contains("client_id: hermes-abcde-webapp"));
+        assert!(out.contains("provider: self-hosted"));
+        assert!(!out.contains("client_id: hermes-webapp"));
+        assert!(!out.contains("https://hermes.dataknife.net"));
+        assert!(!out.to_ascii_lowercase().contains("friday"));
+        let again = inject_self_hosted_oauth(&out, &oauth);
+        assert_eq!(out.matches("oauth:").count(), 1);
+        assert_eq!(again, out);
+        let no_anchor = inject_self_hosted_oauth(
+            "dashboard:\n  public_url: https://abcde.hermes.dataknife.net\n",
+            &oauth,
+        );
+        assert!(!no_anchor.contains("oauth:"));
+    }
+
+    #[test]
     fn clone_sts_pins_per_space_configmap() {
         let src: StatefulSet = serde_json::from_value(json!({
             "apiVersion": "apps/v1",
@@ -1306,6 +1470,13 @@ mod tests {
         assert!(gitops.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
         assert!(gitops.contains("10.42.0.0/16"));
         assert!(!gitops.contains("10.0.0.0/8"));
+        assert!(gitops.contains("AUTHENTIK_URL"));
+        assert!(gitops.contains("https://auth.dataknife.net"));
+        assert!(gitops.contains("name: bolster-authentik"));
+        assert!(gitops.contains("optional: true"));
+        assert!(gitops.contains("BOLSTER_OIDC_USERS"));
+        assert!(!gitops.contains("AUTHENTIK_TOKEN:"));
+        assert!(!gitops.to_ascii_lowercase().contains("friday"));
         assert!(gitops.contains("rke2-traefik"));
         assert!(gitops.contains("name: director-ingress"));
         assert!(!gitops.contains("kind: Role"));

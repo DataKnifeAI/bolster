@@ -28,6 +28,9 @@ mod tests {
         assert!(!DIRECTOR_PUBLIC_HOST.contains("hermes.dataknife.net"));
         assert!(OPERATOR.contains("name: bolster-operator"));
         assert!(OPERATOR.contains("serviceAccountName: bolster-operator"));
+        assert!(OPERATOR.contains("AUTHENTIK_URL"));
+        assert!(OPERATOR.contains("name: bolster-authentik"));
+        assert!(OPERATOR.contains("optional: true"));
         assert!(!OPERATOR.to_ascii_lowercase().contains("friday"));
     }
 

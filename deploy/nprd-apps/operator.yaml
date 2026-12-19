@@ -47,6 +47,16 @@ spec:
               # director-ingress NetworkPolicy is the in-cluster gate
               # (kube-system/rke2-traefik only), not this CIDR alone.
               value: 10.42.0.0/16
+            - name: AUTHENTIK_URL
+              value: https://auth.dataknife.net
+            - name: AUTHENTIK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: bolster-authentik
+                  key: AUTHENTIK_TOKEN
+                  optional: true
+            - name: BOLSTER_OIDC_USERS
+              value: lee
           ports:
             - name: http
               containerPort: 8080

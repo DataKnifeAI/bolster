@@ -84,8 +84,11 @@ Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 ## Desktop (Linux / Mac / browser)
 
 URL is the space hash host from director Hermes Web
-(`https://<hash>.hermes.dataknife.net`). Extra spaces are session-token until
-`authentik-ensure`. Session token still works as fallback.
+(`https://<hash>.hermes.dataknife.net`). The operator ensures Authentik OIDC for
+that hash (`hermes-<hash>`) when Request space runs, and reconciles extra spaces
+missing oauth. If secret `bolster-authentik` is missing, Request space still
+succeeds as session-token; extra-space reconcile pins oauth later. Session token
+still works as fallback.
 Bolster does not write `gateway-connections.json`. Keep **This device** as
 Primary until you switch.
 
@@ -94,8 +97,9 @@ Primary until you switch.
 2. **Settings → Machines → Add connection → Remote machine**.
 3. Name **Friday**. Machine URL from director Copy machine URL
    (`https://<hash>.hermes.dataknife.net`).
-4. Authentication **Session token** until `authentik-ensure` owns the space.
-   Token: paste the 43-byte value from a **local file** you already have
+4. Authentication **Sign in** (Authentik, user `lee`) once the operator has
+   pinned oauth on `{name}-config`. Session token remains fallback: paste the
+   43-byte value from a **local file** you already have
    (Linux: `~/.hermes/secrets/hermes-nprd-session-token`). Copy via scp /
    1Password / AirDrop. Do not paste it in chat, tickets, or git. Strip
    trailing newlines. **Test** must pass HTTP **and** `/api/ws`.
@@ -107,31 +111,38 @@ Env override (token, skips the form): `HERMES_DESKTOP_REMOTE_URL` +
 [multi-connection Desktop](https://hermesagent.com/docs/user-guide/multi-connection-desktop)
 and [webapp-auth](https://hermesagent.com/docs/user-guide/features/webapp-auth).
 
-Authentik objects live on **prd-apps**. Create them with the operator instead
-of the admin UI:
+Authentik objects live on **prd-apps**. The operator creates them (Request
+space + extra-space reconcile). Token is secret `bolster-authentik` key
+`AUTHENTIK_TOKEN` (optional so GitOps apply does not crash the director if the
+secret is missing). Out of band, like `hermes-gateway-env`. Do not put the token
+in git or grant the operator Role `secrets`.
 
 ```bash
-# Token is an Authentik API token (once per operator). Not on argv. Not in git.
+# From a local file you already have. Not bootstrap. Not postgres.
+kubectl --context nprd-apps -n hermes create secret generic bolster-authentik \
+  --from-file=AUTHENTIK_TOKEN=/path/you/already/have
+```
+
+CLI one-shot (optional; director owns the live path):
+
+```bash
 export AUTHENTIK_URL=https://auth.dataknife.net
 export AUTHENTIK_TOKEN  # from the environment / a local file you already have
 export BOLSTER_CLUSTER=nprd-apps
 export BOLSTER_NAMESPACE=hermes
-export BOLSTER_AGENT_NAME=gateway
-export BOLSTER_OIDC_PUBLIC_URL=https://hermes.dataknife.net
+export BOLSTER_AGENT_NAME=space-1
+export BOLSTER_OIDC_PUBLIC_URL=https://fb906.hermes.dataknife.net
 export BOLSTER_OIDC_USERS=lee
 cargo run -p bolster-operator -- authentik-ensure
 ```
 
 That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
-`https://hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
-Authentik application name defaults to the Agent name (`gateway`). Backend slug is `hermes-<hash>` of
-`cluster/namespace/name` (`nprd-apps/hermes/gateway` → `hermes-db121`,
-client `hermes-db121-webapp`). Ingress host after cutover is
-`db121.hermes.dataknife.net` (hash only). Slice 0 ConfigMap still uses the
-hand-rolled `hermes-webapp` and apex `hermes.dataknife.net` until M3. Set
-`BOLSTER_OIDC_APP_SLUG` / `BOLSTER_OIDC_CLIENT_ID` only to talk to that leftover
-client. Users must already exist in Authentik. Keep
+`https://<hash>.hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
+Authentik application name is the space name (`space-1`). Backend slug is `hermes-<hash>` of
+`cluster/namespace/name` (`nprd-apps/hermes/space-1` → `hermes-fb906`,
+client `hermes-fb906-webapp`). Ingress host is
+`<hash>.hermes.dataknife.net`. Users must already exist in Authentik. Keep
 `HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.
 
 ## PVC home (not git)
