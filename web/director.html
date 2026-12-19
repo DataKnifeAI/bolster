@@ -155,10 +155,26 @@
     animation: livepulse 1.8s ease-out infinite;
   }
   .dot.stopped { background: var(--danger); }
+  .dot.provisioning {
+    background: var(--midground);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--midground) 55%, transparent);
+    animation: livepulse 1.1s ease-out infinite;
+  }
+  .progress { height: 3px; overflow: hidden; background: var(--border); border-radius: 99px; margin: 10px 0 14px; }
+  .progress i { display: block; height: 100%; width: 34%; background: var(--midground); animation: bar 1.15s ease-in-out infinite; }
+  @keyframes bar { 0% { transform: translateX(-130%); } 100% { transform: translateX(400%); } }
+  .steps { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 7px; font-size: 13px; color: var(--muted); }
+  .steps li { display: flex; align-items: center; gap: 8px; }
+  .steps li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--border); flex: none; }
+  .steps li.on { color: var(--foreground); }
+  .steps li.on::before { background: var(--midground); }
+  .steps li.ok { color: var(--ok); }
+  .steps li.ok::before { background: var(--ok); }
   .st { font: 12px/1 var(--mono); }
-  .st.running, .st.connected { color: var(--ok); }
-  .st.unclaimed, .st.waiting, .st.connecting { color: var(--warn); }
-  .st.stopped, .st.provisioning, .st.disconnected { color: var(--muted); }
+  .st.running, .st.connected, .st.valid { color: var(--ok); }
+  .st.unclaimed, .st.waiting, .st.connecting, .st.revoked { color: var(--warn); }
+  .st.stopped, .st.provisioning, .st.disconnected, .st.pending { color: var(--muted); }
+  .st.expired { color: var(--danger); }
   .inspect { padding: 24px 28px 48px; }
   .inspect-h { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 2px; }
   .inspect-h h2 {
@@ -567,6 +583,7 @@ function applySpaces(data) {
   const mineList = mine();
   if (mineList.length && !mineList.some(s => s.name === selected)) selected = mineList[0].name;
   if (!spaces.length) selected = "";
+  spaces.forEach(queryCatalog);
 }
 function applyWorkers(data) {
   if (!Array.isArray(data)) throw new Error("bad");
@@ -631,7 +648,36 @@ const ic = {
   minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>',
 };
 function displayName(s) {
-  return "Hermes - " + (s.hash || s.name);
+  return s.hash || s.name;
+}
+function tlsCell(s) {
+  const t = s.tls || {};
+  const st = t.status || (s.phase === "provisioning" ? "pending" : "valid");
+  const exp = t.expires ? " · " + t.expires : "";
+  return `<span class="st ${esc(st)}">${esc(st)}</span>${exp ? `<span class="slug">${esc(exp)}</span>` : ""}`;
+}
+const catalogQueried = new Set();
+function queryCatalog(s) {
+  if (!s || !s.name || !s.llm || !s.llm.id || catalogQueried.has(s.name)) return;
+  catalogQueried.add(s.name);
+  s.llm.loading = true;
+  fetch("/api/spaces/" + encodeURIComponent(s.name) + "/models")
+    .then(r => r.ok ? r.json() : Promise.reject())
+    .then(data => {
+      const x = spaces.find(z => z.name === s.name);
+      if (!x || !x.llm) return;
+      x.llm.loading = false;
+      if (Array.isArray(data.catalog) && data.catalog.length) x.llm.catalog = data.catalog;
+      if (data.model) x.llm.model = data.model;
+      if (data.source) x.llm.source = data.source;
+      render();
+    })
+    .catch(() => {
+      catalogQueried.delete(s.name);
+      const x = spaces.find(z => z.name === s.name);
+      if (x && x.llm) x.llm.loading = false;
+      render();
+    });
 }
 function phaseDot(phase) {
   const p = ["running", "stopped", "unclaimed", "provisioning"].includes(phase) ? phase : "stopped";
@@ -810,9 +856,51 @@ function nextHash() {
   }
   throw new Error("space hash collision");
 }
+const SPACE_STEPS = ["Clone template", "Volume", "Start instance", "Publish URL"];
+const WORKER_STEPS = ["Clone template", "Volume", "Start instance"];
+function createStep(obj, steps) {
+  if (!obj || obj.phase === "running") return steps.length;
+  const bound = obj.pvc === "bound" || obj.pvc === "cluster" || obj.persist === true;
+  if (bound && obj.replicas > 0) return Math.min(2, steps.length - 1);
+  if (bound) return 1;
+  return 0;
+}
+function provisionPanel(obj, steps) {
+  if (!obj || obj.phase !== "provisioning") return "";
+  const n = createStep(obj, steps);
+  return `<div class="progress" role="progressbar" aria-valuetext="${esc(steps[Math.min(n, steps.length-1)] || "Creating")}"><i></i></div>
+    <ol class="steps">${steps.map((lab,i) => `<li class="${i < n ? "ok" : i===n ? "on" : ""}">${esc(lab)}</li>`).join("")}</ol>`;
+}
+async function waitUntil(kind, name) {
+  const isWorker = kind === "worker";
+  if (!name) {
+    toast(isWorker ? "worker create failed" : "Create Space failed", "err");
+    return;
+  }
+  for (let i = 0; i < 40; i++) {
+    const obj = isWorker ? workers.find(x => x.name === name) : spaces.find(x => x.name === name);
+    if (obj && obj.phase === "running") {
+      toast(isWorker ? "worker running" : ("space ready · " + (obj.hash || obj.name)));
+      render();
+      return;
+    }
+    render();
+    await new Promise(r => setTimeout(r, 1500));
+    await loadSpaces();
+  }
+  toast("still creating");
+  render();
+}
 function requestSpace() {
+  const before = new Set(spaces.map(s => s.name));
   apiJson("/api/spaces", { method: "POST" })
-    .then(data => { applySpaces(data); showTab("spaces"); toast("space ready"); })
+    .then(async data => {
+      applySpaces(data);
+      const created = spaces.find(s => !before.has(s.name) && s.kind !== "template");
+      if (created) { selected = created.name; auditPick = created.name; }
+      showTab("spaces");
+      await waitUntil("space", created && created.name);
+    })
     .catch(err => toast(String(err.message || err)));
 }
 function requestSpaceDemo() {
@@ -920,7 +1008,7 @@ function heads() {
   };
   const [h, p] = titles[tab];
   const plus = tab === "spaces"
-    ? `<button type="button" class="btn primary icon" data-request="1" aria-label="Request space">${ic.plus}</button>`
+    ? `<button type="button" class="btn primary icon" data-request="1" aria-label="Create Space">${ic.plus}</button>`
     : tab === "fleet"
       ? `<button type="button" class="btn primary icon" data-spin="1" aria-label="Spin worker">${ic.plus}</button>`
       : "";
@@ -1120,10 +1208,10 @@ function usageGraphs(obj) {
   const t = templates[obj.size] || templates.small;
   const u = obj.usage || {};
   return `<div class="usage">
-    ${usageCard("CPU", u.cpu || "—", t.cpu + " cores", u.cpuPct || 0, [], "%")}
-    ${usageCard("Memory", u.mem || "—", t.mem, u.memPct || 0, [], "GiB")}
-    ${usageCard("Disk", "—", t.disk, 0, [], "GiB")}
-    ${usageCard("Network", "—", "1 Gbps", 0, [], "Mbps")}
+    ${usageCard("CPU", u.cpu || "—", t.cpu + " cores", u.cpuPct || 0, u.cpuHist || [], "%")}
+    ${usageCard("Memory", u.mem || "—", t.mem, u.memPct || 0, u.memHist || [], "GiB")}
+    ${usageCard("Disk", u.disk || "—", t.disk, u.diskPct || 0, u.diskHist || [], "GiB")}
+    ${usageCard("Network", u.net || "—", "1 Gbps", u.netPct || 0, u.netHist || [], "Mbps")}
   </div>`;
 }
 function procTable(owner, procs) {
@@ -1156,7 +1244,7 @@ function spaceStats(s) {
       ["Status", `<span class="st ${s.phase}">${s.phase}</span>`],
       ["Owner", s.owner || "—"],
       ["Size", s.size],
-      ["TLS", "*.hermes.dataknife.net · DNS-01"],
+      ["TLS", tlsCell(s)],
     ])}
     ${statsGroup("Workload", [
       ["Model", (s.llm && s.llm.model) || "—"],
@@ -1188,8 +1276,9 @@ function inspect(s, admin) {
         ${pending ? `<span class="tag">${pending.to} pending</span>` : ""}
       </div>
     </div>
+    ${provisionPanel(s, SPACE_STEPS)}
     ${admin ? sizeControls(s, true) : ""}
-    ${mineIt || admin ? usagePanel(s) : spaceStats(s)}
+    ${s.phase === "provisioning" ? "" : (mineIt || admin ? usagePanel(s) : spaceStats(s))}
     ${mineIt ? `${connectPanel(s)}${advanced(s)}` : `<p class="note">${s.note}</p>`}`;
 }
 function renderSpaces() {
@@ -1202,9 +1291,9 @@ function renderSpaces() {
         ${list.map(x => `
           <button type="button" class="row" aria-selected="${s && x.name === s.name}" data-pick="${x.name}">
             <div class="n">${phaseDot(x.phase)}${displayName(x)}</div>
-          </button>`).join("") || '<div class="empty">No space yet. Request one.</div>'}
+          </button>`).join("") || '<div class="empty">No space yet. Create one.</div>'}
       </div>
-      <div class="inspect">${s ? inspect(s) : '<p class="note">Request a space. You become owner from this sign-in. There is no separate claim step.</p>'}</div>
+      <div class="inspect">${s ? inspect(s) : '<p class="note">Create a space. You become owner from this sign-in. There is no separate claim step.</p>'}</div>
     </div>`;
 }
 function renderModels() {
@@ -1434,6 +1523,7 @@ function inspectWorker(w) {
         <button type="button" class="btn danger icon" data-delete="${w.name}" data-kind="worker" aria-label="Delete">${ic.trash}</button>
       </div>
     </div>
+    ${provisionPanel(w, WORKER_STEPS)}
     <div class="stats">
       ${statsGroup("Worker", [
         ["Status", `<span class="st ${w.phase}">${w.phase}</span>`],
@@ -1480,7 +1570,7 @@ function render() {
       <div class="wrap">
         <div class="panel" style="max-width:360px;margin:0">
           <h3>Authentik</h3>
-          <p class="note" style="margin:0">Director identity is this session. Request space assigns you as owner. Log out ends it.</p>
+          <p class="note" style="margin:0">Director identity is this session. Create Space assigns you as owner. Log out ends it.</p>
           <div class="actions" style="margin:12px 0 0">
             <button type="button" class="btn primary" data-signin="1">Sign in</button>
           </div>
@@ -1679,11 +1769,14 @@ document.body.addEventListener("submit", (e) => {
         model: fd.get("model") || "",
         replicas: Number(fd.get("replicas") || 1),
       }),
-    }).then(data => {
+    }).then(async data => {
+      const before = new Set(workers.map(x => x.name));
       applyWorkers(data);
+      const created = workers.find(x => !before.has(x.name));
+      if (created) selectedWorker = created.name;
       closeOauth();
-      toast("worker running");
-      render();
+      showTab("fleet");
+      await waitUntil("worker", created && created.name);
     }).catch(err => toast(String(err.message || err)));
     return;
   }
