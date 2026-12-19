@@ -2082,7 +2082,10 @@ mod tests {
         let sts = include_str!("../../../deploy/nprd-apps/statefulset.yaml");
         assert!(sts.contains("replicas: 0"));
         let ci = include_str!("../../../.gitlab-ci.yml");
-        assert!(ci.contains("delete ingress gateway --ignore-not-found"));
+        assert!(!ci.contains("delete ingress gateway"));
+        assert!(!ci.contains("rollout status statefulset/gateway"));
+        assert!(ci.contains("rollout status deployment/bolster-operator"));
+        assert!(ci.contains("bolster.dataknife.net/api/health"));
         let deploy_rbac = include_str!("../../../deploy/nprd-apps/ci-rbac.yaml");
         assert!(deploy_rbac.contains("resources: [\"ingresses\"]"));
         assert!(deploy_rbac.contains(
