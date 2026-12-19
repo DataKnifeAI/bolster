@@ -67,7 +67,11 @@ mod tests {
         assert!(HTML.contains("function hostFor(hash)"));
         assert!(HTML.contains(".hermes.dataknife.net"));
         assert!(HTML.contains("hermes-db121"));
-        assert!(HTML.contains("DNS-01"));
+        assert!(HTML.contains("function tlsCell("));
+        assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
+        assert!(HTML.contains("aria-label=\"Create Space\""));
+        assert!(HTML.contains("s.hash || s.name"));
+        assert!(!HTML.contains("Hermes - "));
         assert!(HTML.contains("function nextHash()"));
         assert!(HTML.contains("space hash collision"));
         assert!(
@@ -115,5 +119,9 @@ mod tests {
         assert!(HTML.contains("Hard top is Limit"));
         assert!(HTML.contains("sizes-rule"));
         assert!(HTML.contains("<summary>Template settings</summary>"));
+        assert!(HTML.contains("SPACE_STEPS"));
+        assert!(HTML.contains("u.cpuHist || []"));
+        assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(s.name) + \"/models"));
+        assert!(!HTML.contains("Request space"));
     }
 }

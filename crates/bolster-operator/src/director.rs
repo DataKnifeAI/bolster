@@ -4,10 +4,11 @@
 //! chrome and SSA-applies `director` Service + Ingress `bolster.dataknife.net`
 //! (Traefik default wildcard; one label). Spaces are live StatefulSets.
 
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -32,10 +33,11 @@ use serde_json::{json, Value};
 use crate::spaces::{
     container_resources, default_settings, image_tag, is_hermes_gateway_sts, is_worker_sts, llm_id,
     next_space_name, next_worker_name, parse_model, pvc_name, requests_for, set_model_default,
-    size_fits, size_from_limits, space_config_name, sts_name_from_pod, Settings, SizeReq,
-    BOARD_ANNOTATION, CLASS_ANNOTATION, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
-    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
-    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
+    size_fits, size_from_limits, space_config_name, sts_name_from_pod, Settings, SizeReq, SizeTpl,
+    BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM,
+    JOB_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM,
+    SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION,
+    WORKER_LABEL,
 };
 
 const HTML: &str = include_str!("../../../web/director.html");
@@ -51,6 +53,13 @@ struct App {
     mutate_cidrs: Vec<(u32, u32)>,
     trusted_proxies: Vec<(u32, u32)>,
     client: Option<Client>,
+    usage_hist: Arc<Mutex<HashMap<String, UsageHist>>>,
+}
+
+#[derive(Default)]
+struct UsageHist {
+    cpu: VecDeque<u8>,
+    mem: VecDeque<u8>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -80,7 +89,15 @@ struct SpaceView {
     kind: String,
     llm: LlmView,
     usage: UsageView,
+    tls: TlsView,
     procs: Vec<Value>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+struct TlsView {
+    status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    expires: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -102,6 +119,10 @@ struct UsageView {
     cpu_pct: Option<u8>,
     #[serde(rename = "memPct", skip_serializing_if = "Option::is_none")]
     mem_pct: Option<u8>,
+    #[serde(rename = "cpuHist", skip_serializing_if = "Vec::is_empty")]
+    cpu_hist: Vec<u8>,
+    #[serde(rename = "memHist", skip_serializing_if = "Vec::is_empty")]
+    mem_hist: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -224,6 +245,7 @@ fn router(app: App) -> Router {
         .route("/api/spaces/{name}/size", post(apply_size))
         .route("/api/spaces/{name}/size-request", post(request_size))
         .route("/api/spaces/{name}/model", axum::routing::put(put_model))
+        .route("/api/spaces/{name}/models", get(list_space_models))
         .route("/api/workers", get(list_workers).post(spin_worker))
         .route("/api/workers/{name}", delete(delete_worker))
         .route("/api/workers/{name}/toggle", post(toggle_worker))
@@ -476,6 +498,7 @@ impl App {
             mutate_cidrs,
             trusted_proxies,
             client,
+            usage_hist: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -575,12 +598,20 @@ async fn put_model(
     }
 }
 
+async fn list_space_models(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+    match space_models(&app, &name).await {
+        Ok(llm) => Json(llm).into_response(),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
 async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &app.namespace);
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
     let usage = load_pod_usage(&client, &app.namespace).await;
+    let tls = load_tls(&client, &app.namespace).await;
     let cms = match cm_api.list(&ListParams::default()).await {
         Ok(list) => list.items,
         Err(_) => Vec::new(),
@@ -640,15 +671,29 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             .and_then(|a| a.get(SIZE_ANNOTATION).cloned())
             .filter(|s| matches!(s.as_str(), "small" | "medium" | "large"))
             .unwrap_or_else(|| size_from_limits(&cpu, &mem).into());
-        let disk_cap = match pvc_api.get(&pvc_name(&name)).await {
-            Ok(pvc) => pvc
-                .spec
-                .and_then(|s| s.resources)
-                .and_then(|r| r.requests)
-                .and_then(|m| m.get("storage").cloned())
-                .map(|q| q.0)
-                .unwrap_or_else(|| "10Gi".into()),
-            Err(_) => "10Gi".into(),
+        let (disk_cap, pvc_phase) = match pvc_api.get(&pvc_name(&name)).await {
+            Ok(pvc) => {
+                let cap = pvc
+                    .spec
+                    .as_ref()
+                    .and_then(|s| s.resources.as_ref())
+                    .and_then(|r| r.requests.as_ref())
+                    .and_then(|m| m.get("storage"))
+                    .map(|q| q.0.clone())
+                    .unwrap_or_else(|| "10Gi".into());
+                let phase = pvc
+                    .status
+                    .as_ref()
+                    .and_then(|s| s.phase.clone())
+                    .unwrap_or_else(|| "Pending".into());
+                (cap, phase)
+            }
+            Err(_) => ("10Gi".into(), "Pending".into()),
+        };
+        let pvc = if pvc_phase.eq_ignore_ascii_case("bound") {
+            "bound"
+        } else {
+            "provisioning"
         };
         let created = item
             .metadata
@@ -665,6 +710,7 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         let llm = llm_from_yaml(&yaml);
         let mut u = usage.get(&name).cloned().unwrap_or_default();
         fill_usage_pct(&mut u, &cpu, &mem);
+        record_hist(app, &name, &mut u);
         out.push(SpaceView {
             url: url.clone(),
             web: url,
@@ -689,13 +735,14 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             },
             llm,
             usage: u,
+            tls: tls.clone(),
             procs: Vec::new(),
             name,
             hash,
             slug,
             owner,
             phase: phase.into(),
-            pvc: "cluster".into(),
+            pvc: pvc.into(),
             last: last.into(),
         });
     }
@@ -788,6 +835,7 @@ async fn remove_space(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
         &pvc_name(name),
         pvc.delete(&pvc_name(name), &dp).await,
     );
+    drop_hist(app, name);
     load_spaces(app).await
 }
 
@@ -845,7 +893,19 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let mut yaml = space_config_yaml(src, &public_url);
     yaml = maybe_pin_oauth(app, agent, &public_url, yaml).await;
     let cm_name = space_config_name(&name);
-    let body = clone_sts(&gateway, &app.namespace, &name, &app.owner, &cm_name)?;
+    let settings = load_settings(app).await?;
+    let size = DEFAULT_SPACE_SIZE;
+    anyhow::ensure!(size_fits(&settings, size), "{size} over hard top");
+    let tpl = settings
+        .templates
+        .get(size)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("unknown size {size}"))?;
+    let mut body = clone_sts(&gateway, &app.namespace, &name, &app.owner, &cm_name)?;
+    let (_, _, cname) = container_resources(&body);
+    let mut v = serde_json::to_value(&body)?;
+    stamp_size(&mut v, size, &tpl, &cname);
+    body = serde_json::from_value(v)?;
     cm_api
         .create(
             &PostParams::default(),
@@ -884,6 +944,31 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         return Err(err.into());
     }
     load_spaces(app).await
+}
+
+fn stamp_size(v: &mut Value, size: &str, tpl: &SizeTpl, cname: &str) {
+    if !v["metadata"]["annotations"].is_object() {
+        v["metadata"]["annotations"] = json!({});
+    }
+    if let Some(ann) = v["metadata"]["annotations"].as_object_mut() {
+        ann.insert(SIZE_ANNOTATION.to_string(), json!(size));
+    }
+    let (req_cpu, req_mem) = requests_for(size);
+    let Some(arr) = v["spec"]["template"]["spec"]["containers"].as_array_mut() else {
+        return;
+    };
+    let idx = arr
+        .iter()
+        .position(|c| c["name"].as_str() == Some(cname))
+        .unwrap_or(0);
+    let Some(c) = arr.get_mut(idx) else {
+        return;
+    };
+    c["name"] = json!(cname);
+    c["resources"] = json!({
+        "limits": { "cpu": tpl.cpu, "memory": tpl.mem },
+        "requests": { "cpu": req_cpu, "memory": req_mem }
+    });
 }
 
 fn clone_sts(
@@ -1047,6 +1132,305 @@ fn llm_from_yaml(yaml: &str) -> LlmView {
     }
 }
 
+const HIST_LEN: usize = 8;
+const MODELS_DEV: &str = "https://models.dev/api.json";
+
+fn record_hist(app: &App, name: &str, u: &mut UsageView) {
+    if u.cpu_pct.is_none() && u.mem_pct.is_none() {
+        return;
+    }
+    let Ok(mut map) = app.usage_hist.lock() else {
+        return;
+    };
+    let e = map.entry(name.to_string()).or_default();
+    if let Some(p) = u.cpu_pct {
+        e.cpu.push_back(p);
+        while e.cpu.len() > HIST_LEN {
+            e.cpu.pop_front();
+        }
+    }
+    if let Some(p) = u.mem_pct {
+        e.mem.push_back(p);
+        while e.mem.len() > HIST_LEN {
+            e.mem.pop_front();
+        }
+    }
+    u.cpu_hist = e.cpu.iter().copied().collect();
+    u.mem_hist = e.mem.iter().copied().collect();
+}
+
+fn drop_hist(app: &App, name: &str) {
+    if let Ok(mut map) = app.usage_hist.lock() {
+        map.remove(name);
+    }
+}
+
+fn cert_resource() -> ApiResource {
+    ApiResource {
+        group: "cert-manager.io".into(),
+        version: "v1".into(),
+        api_version: "cert-manager.io/v1".into(),
+        kind: "Certificate".into(),
+        plural: "certificates".into(),
+    }
+}
+
+fn format_expires(rfc3339: &str) -> String {
+    let date = rfc3339.get(..10).unwrap_or("");
+    let Ok(y) = date.get(..4).unwrap_or("").parse::<i32>() else {
+        return String::new();
+    };
+    let Ok(m) = date.get(5..7).unwrap_or("").parse::<u8>() else {
+        return String::new();
+    };
+    let Ok(d) = date.get(8..10).unwrap_or("").parse::<u8>() else {
+        return String::new();
+    };
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return String::new();
+    }
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let mon = MONTHS
+        .get((m.saturating_sub(1)) as usize)
+        .copied()
+        .unwrap_or("");
+    if mon.is_empty() {
+        return String::new();
+    }
+    format!("{d} {mon} {y}")
+}
+
+fn not_after_unix(rfc3339: &str) -> Option<u64> {
+    let date = rfc3339.get(..10)?;
+    let y: i32 = date.get(..4)?.parse().ok()?;
+    let m: u32 = date.get(5..7)?.parse().ok()?;
+    let d: u32 = date.get(8..10)?.parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let mut yday = d.saturating_sub(1);
+    const CUM: [u32; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+    yday = yday.saturating_add(CUM[(m - 1) as usize]);
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    if leap && m > 2 {
+        yday += 1;
+    }
+    let years = (y - 1970) as i64;
+    let leaps =
+        ((y - 1) / 4 - 1969 / 4) - ((y - 1) / 100 - 1969 / 100) + ((y - 1) / 400 - 1969 / 400);
+    let days = years * 365 + leaps as i64 + yday as i64;
+    let mut secs = (days * 86400) as u64;
+    if rfc3339.len() >= 19 && rfc3339.as_bytes().get(10) == Some(&b'T') {
+        let h: u64 = rfc3339.get(11..13)?.parse().ok()?;
+        let mi: u64 = rfc3339.get(14..16)?.parse().ok()?;
+        let s: u64 = rfc3339.get(17..19)?.parse().ok()?;
+        if h < 24 && mi < 60 && s < 60 {
+            secs = secs.saturating_add(h * 3600 + mi * 60 + s);
+        }
+    }
+    let offset = tz_offset_secs(rfc3339).unwrap_or(0);
+    Some((secs as i64).saturating_sub(offset).max(0) as u64)
+}
+
+fn tz_offset_secs(rfc3339: &str) -> Option<i64> {
+    let t = rfc3339.find('T')?;
+    let tail = rfc3339.get(t + 1..)?;
+    if tail.ends_with('Z') || tail.ends_with('z') {
+        return Some(0);
+    }
+    let plus = tail.rfind('+');
+    let minus = tail.rfind('-').filter(|&i| i > 2);
+    let (sign, at) = match (plus, minus) {
+        (Some(i), None) => (1i64, i),
+        (None, Some(i)) => (-1i64, i),
+        (Some(p), Some(m)) if p > m => (1i64, p),
+        (Some(_), Some(m)) => (-1i64, m),
+        _ => return Some(0),
+    };
+    let off = tail.get(at + 1..)?;
+    let hh: i64 = off.get(..2)?.parse().ok()?;
+    let mm: i64 = if off.len() >= 5 {
+        off.get(3..5)?.parse().ok()?
+    } else {
+        off.get(2..4)?.parse().ok()?
+    };
+    Some(sign * (hh * 3600 + mm * 60))
+}
+
+fn tls_from_cert(item: &DynamicObject) -> TlsView {
+    let status = item.data.get("status");
+    let not_after = status
+        .and_then(|s| s.get("notAfter"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let ready = status
+        .and_then(|s| s.get("conditions"))
+        .and_then(|c| c.as_array())
+        .and_then(|arr| {
+            arr.iter()
+                .find(|c| c.get("type").and_then(|t| t.as_str()) == Some("Ready"))
+        })
+        .and_then(|c| c.get("status").and_then(|s| s.as_str()))
+        .unwrap_or("");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let expired = not_after_unix(not_after).map(|t| t < now).unwrap_or(false);
+    let word = if expired {
+        "expired"
+    } else if ready == "True" && !not_after.is_empty() {
+        "valid"
+    } else {
+        "pending"
+    };
+    TlsView {
+        status: word.into(),
+        expires: format_expires(not_after),
+    }
+}
+
+async fn load_tls(client: &Client, ns: &str) -> TlsView {
+    let api: Api<DynamicObject> = Api::namespaced_with(client.clone(), ns, &cert_resource());
+    match api.get(SPACE_TLS_CERT).await {
+        Ok(item) => tls_from_cert(&item),
+        Err(_) => TlsView {
+            status: "pending".into(),
+            expires: String::new(),
+        },
+    }
+}
+
+fn parse_model_ids(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    match v {
+        Value::Array(arr) => {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if !s.is_empty() {
+                        out.push(s.to_string());
+                    }
+                } else if let Some(s) = item.get("id").and_then(|x| x.as_str()) {
+                    if !s.is_empty() {
+                        out.push(s.to_string());
+                    }
+                }
+            }
+        }
+        Value::Object(map) => {
+            for key in ["catalog", "models", "data"] {
+                if let Some(arr) = map.get(key) {
+                    out.extend(parse_model_ids(arr));
+                }
+            }
+        }
+        Value::String(s) if !s.is_empty() => out.push(s.clone()),
+        _ => {}
+    }
+    out
+}
+
+fn parse_xai_ids(v: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    match v {
+        Value::Object(map) => {
+            if map.contains_key("models") || map.contains_key("data") || map.contains_key("catalog")
+            {
+                out.extend(
+                    parse_model_ids(v)
+                        .into_iter()
+                        .filter(|id| id.contains("grok") || id.starts_with("xai/")),
+                );
+            }
+            for (k, item) in map {
+                let id = item
+                    .get("id")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or(k.as_str());
+                let xai = item.get("provider").and_then(|p| p.as_str()) == Some("xai")
+                    || item.get("providers").and_then(|p| p.get("xai")).is_some()
+                    || k.starts_with("grok-")
+                    || id.starts_with("grok-")
+                    || id.starts_with("xai/grok");
+                if xai {
+                    let clean = id.strip_prefix("xai/").unwrap_or(id);
+                    if clean.starts_with("grok") {
+                        out.push(clean.to_string());
+                    }
+                }
+            }
+        }
+        _ => out.extend(parse_model_ids(v)),
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+async fn http_json(url: &str) -> Option<Value> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .ok()?;
+    let res = client.get(url).send().await.ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    res.json().await.ok()
+}
+
+fn merge_catalog(current: &str, mut ids: Vec<String>) -> Vec<String> {
+    ids.retain(|id| crate::spaces::valid_model_id(id));
+    ids.sort();
+    ids.dedup();
+    if !current.is_empty() && !ids.iter().any(|id| id == current) {
+        ids.insert(0, current.to_string());
+    }
+    ids
+}
+
+async fn query_model_catalog(app: &App, name: &str, llm: &LlmView) -> Vec<String> {
+    let mut ids = Vec::new();
+    let base = format!("http://{}.{}.svc:9120", name, app.namespace);
+    for path in ["/api/models", "/v1/models"] {
+        if let Some(v) = http_json(&format!("{base}{path}")).await {
+            ids.extend(parse_model_ids(&v));
+        }
+        if !ids.is_empty() {
+            break;
+        }
+    }
+    if ids.is_empty() && llm.id == "xai-oauth" {
+        if let Some(v) = http_json(MODELS_DEV).await {
+            ids.extend(parse_xai_ids(&v));
+        }
+    }
+    merge_catalog(&llm.model, ids)
+}
+
+async fn space_models(app: &App, name: &str) -> anyhow::Result<LlmView> {
+    let spaces = load_spaces(app).await?;
+    let space = spaces
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| anyhow::anyhow!("{name} not found"))?;
+    anyhow::ensure!(space.kind != "template", "{name} is the clone template");
+    let mut llm = space.llm.clone();
+    let catalog = query_model_catalog(app, name, &llm).await;
+    if !catalog.is_empty() {
+        llm.catalog = catalog;
+        llm.source = "query".into();
+        llm.status = if llm.model.is_empty() {
+            "disconnected".into()
+        } else {
+            "connected".into()
+        };
+    }
+    Ok(llm)
+}
+
 fn fill_usage_pct(u: &mut UsageView, cpu_limit: &str, mem_limit: &str) {
     if let Some(cpu) = &u.cpu {
         let used = crate::spaces::cpu_millis(cpu);
@@ -1116,8 +1500,7 @@ async fn load_pod_usage(
                 UsageView {
                     cpu: Some(format!("{cpu_m}m")),
                     mem: Some(format!("{mem_mi}Mi")),
-                    cpu_pct: None,
-                    mem_pct: None,
+                    ..Default::default()
                 },
             )
         })
@@ -1190,6 +1573,7 @@ async fn load_workers(app: &App) -> anyhow::Result<Vec<WorkerView>> {
         let llm = llm_from_yaml(&yaml);
         let mut u = usage.get(&name).cloned().unwrap_or_default();
         fill_usage_pct(&mut u, &cpu, &mem);
+        record_hist(app, &name, &mut u);
         let title = ann(&item, TITLE_ANNOTATION);
         out.push(WorkerView {
             title: if title.is_empty() {
@@ -1298,15 +1682,9 @@ async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<Worke
             ann.insert(PROJECT_ANNOTATION.to_string(), json!(body.project.trim()));
         }
     }
-    let tpl = settings.templates.get(size).cloned();
-    if let Some(tpl) = tpl {
-        let (req_cpu, req_mem) = requests_for(size);
+    if let Some(tpl) = settings.templates.get(size).cloned() {
         let (_, _, cname) = container_resources(&body_sts);
-        v["spec"]["template"]["spec"]["containers"][0]["name"] = json!(cname);
-        v["spec"]["template"]["spec"]["containers"][0]["resources"] = json!({
-            "limits": { "cpu": tpl.cpu, "memory": tpl.mem },
-            "requests": { "cpu": req_cpu, "memory": req_mem }
-        });
+        stamp_size(&mut v, size, &tpl, &cname);
     }
     let dest = body.replicas.unwrap_or(1);
     anyhow::ensure!((1..=8).contains(&dest), "replicas must be 1..=8");
@@ -1360,6 +1738,7 @@ async fn remove_worker(app: &App, name: &str) -> anyhow::Result<Vec<WorkerView>>
         &pvc_name(name),
         pvc.delete(&pvc_name(name), &dp).await,
     );
+    drop_hist(app, name);
     load_workers(app).await
 }
 
@@ -2111,6 +2490,40 @@ mod tests {
     }
 
     #[test]
+    fn catalog_and_tls_parsers() {
+        let openai = serde_json::json!({"data": [{"id": "grok-4.6"}, {"id": "grok-4.7"}]});
+        assert_eq!(parse_model_ids(&openai), vec!["grok-4.6", "grok-4.7"]);
+        let models_dev = serde_json::json!({
+            "grok-4.6": {"id": "grok-4.6", "providers": {"xai": {}}},
+            "other": {"id": "gpt", "providers": {"openai": {}}}
+        });
+        assert_eq!(parse_xai_ids(&models_dev), vec!["grok-4.6"]);
+        assert_eq!(format_expires("2027-03-18T15:51:14Z"), "18 Mar 2027");
+        assert!(format_expires("2027-00-18T15:51:14Z").is_empty());
+        assert_eq!(
+            not_after_unix("2099-03-18T15:51:14Z"),
+            not_after_unix("2099-03-18T15:51:14+00:00")
+        );
+        let cert: DynamicObject = serde_json::from_value(serde_json::json!({
+            "apiVersion": "cert-manager.io/v1",
+            "kind": "Certificate",
+            "metadata": {"name": SPACE_TLS_CERT},
+            "status": {
+                "notAfter": "2099-03-18T15:51:14Z",
+                "conditions": [{"type": "Ready", "status": "True"}]
+            }
+        }))
+        .unwrap();
+        let tls = tls_from_cert(&cert);
+        assert_eq!(tls.status, "valid");
+        assert_eq!(tls.expires, "18 Mar 2099");
+        assert_eq!(
+            merge_catalog("grok-4.6", vec!["grok-4.7".into()]),
+            vec!["grok-4.6", "grok-4.7"]
+        );
+    }
+
+    #[test]
     fn html_is_baked_into_operator() {
         assert!(HTML.contains("<title>Bolster · Director</title>"));
         assert!(HTML.contains("fetch(\"/api/spaces\")"));
@@ -2122,6 +2535,13 @@ mod tests {
         assert!(HTML.contains("s.kind !== \"template\" && (auditFilter"));
         assert!(HTML.contains("No spaces yet"));
         assert!(HTML.contains("data-sizes class=\"fields\""));
+        assert!(HTML.contains("aria-label=\"Create Space\""));
+        assert!(HTML.contains("function tlsCell("));
+        assert!(HTML.contains("/models"));
+        assert!(HTML.contains("u.cpuHist || []"));
+        assert!(HTML.contains("SPACE_STEPS"));
+        assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
+        assert!(!HTML.contains("Request space"));
     }
 
     #[test]
@@ -2238,7 +2658,7 @@ mod tests {
         }))
         .unwrap();
         let cloned = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config").unwrap();
-        let v = serde_json::to_value(&cloned).unwrap();
+        let mut v = serde_json::to_value(&cloned).unwrap();
         assert_eq!(
             v["spec"]["template"]["spec"]["volumes"][0]["configMap"]["name"],
             "space-1-config"
@@ -2246,6 +2666,20 @@ mod tests {
         assert_eq!(
             v["spec"]["template"]["metadata"]["labels"][SPACE_LABEL],
             "space-1"
+        );
+        let tpl = crate::spaces::default_settings()
+            .templates
+            .remove("small")
+            .unwrap();
+        stamp_size(&mut v, "small", &tpl, "hermes");
+        assert_eq!(v["metadata"]["annotations"][SIZE_ANNOTATION], "small");
+        assert_eq!(
+            v["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["cpu"],
+            "1"
+        );
+        assert_eq!(
+            v["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"],
+            "2Gi"
         );
     }
 
@@ -2392,6 +2826,9 @@ mod tests {
         assert!(rbac.contains("resources: [\"configmaps\"]"));
         assert!(rbac.contains("\"create\", \"update\", \"patch\", \"delete\""));
         assert!(rbac.contains("metrics.k8s.io"));
+        assert!(rbac.contains("cert-manager.io"));
+        assert!(rbac.contains("certificates"));
+        assert!(!rbac.contains("resources: [\"secrets\"]"));
     }
 
     #[test]
@@ -2406,6 +2843,7 @@ mod tests {
             mutate_cidrs: parse_cidrs("192.168.14.0/24"),
             trusted_proxies: parse_cidrs("10.42.0.0/16"),
             client: None,
+            usage_hist: Arc::new(Mutex::new(HashMap::new())),
         };
         let empty = HeaderMap::new();
         assert!(mutate_ok(&app, lan, &empty));

@@ -20,6 +20,8 @@ pub const SLICE0_NAME: &str = "gateway";
 pub const GATEWAY_APP: &str = "hermes-gateway";
 pub const GATEWAY_CONFIG_CM: &str = "gateway-config";
 pub const SPACE_TLS_SECRET: &str = "wildcard-hermes-dataknife-net-tls";
+pub const SPACE_TLS_CERT: &str = "wildcard-hermes-dataknife-net";
+pub const DEFAULT_SPACE_SIZE: &str = "small";
 
 pub fn space_config_name(name: &str) -> String {
     format!("{name}-config")
@@ -184,6 +186,9 @@ pub fn size_from_limits(cpu: &str, mem: &str) -> &'static str {
 
 pub fn cpu_millis(q: &str) -> u64 {
     let s = q.trim();
+    if let Some(n) = s.strip_suffix('n') {
+        return (n.parse::<f64>().unwrap_or(0.0) / 1_000_000.0) as u64;
+    }
     if let Some(n) = s.strip_suffix('m') {
         return n.parse().unwrap_or(0);
     }
@@ -206,6 +211,12 @@ pub fn mem_mi(q: &str) -> u64 {
     }
     if let Some(n) = s.strip_suffix('M') {
         return n.parse().unwrap_or(0);
+    }
+    if let Some(n) = s.strip_suffix("Ki") {
+        return (n.parse::<f64>().unwrap_or(0.0) / 1024.0).round() as u64;
+    }
+    if let Some(n) = s.strip_suffix('K') {
+        return (n.parse::<f64>().unwrap_or(0.0) / 1024.0).round() as u64;
     }
     0
 }
@@ -366,6 +377,16 @@ mod tests {
         assert_eq!(size_from_limits("2", "4Gi"), "medium");
         assert_eq!(size_from_limits("4", "8Gi"), "large");
         assert_eq!(size_from_limits("2000m", "4Gi"), "medium");
+    }
+
+    #[test]
+    fn metrics_server_n_and_ki() {
+        assert_eq!(cpu_millis("45646441n"), 45);
+        assert_eq!(cpu_millis("250m"), 250);
+        assert_eq!(cpu_millis("1"), 1000);
+        assert_eq!(mem_mi("490196Ki"), 479);
+        assert_eq!(mem_mi("479Mi"), 479);
+        assert_eq!(mem_mi("2Gi"), 2048);
     }
 
     #[test]
