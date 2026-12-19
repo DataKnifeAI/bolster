@@ -832,28 +832,39 @@ fn space_config_yaml(src: &str, public_url: &str) -> String {
     out
 }
 
+/// Hermes reads `dashboard.oauth` (self-hosted). Insert as the last child of
+/// `dashboard:`, at whatever indent that mapping uses.
 fn inject_self_hosted_oauth(yaml: &str, oauth: &crate::authentik::DashboardOauth) -> String {
     if yaml.contains(&format!("client_id: {}", oauth.client_id)) {
         return yaml.to_string();
     }
     let mut lines: Vec<&str> = yaml.lines().collect();
-    let Some(i) = lines
+    let Some(dash_i) = lines
         .iter()
-        .position(|l| l.trim_start().starts_with("api_server:"))
+        .position(|l| l.trim_start().starts_with("dashboard:"))
     else {
         return yaml.to_string();
     };
-    let indent = lines[i].len() - lines[i].trim_start().len();
-    let pad = " ".repeat(indent + 2);
-    let pad2 = " ".repeat(indent + 4);
-    let pad3 = " ".repeat(indent + 6);
+    let dash_indent = lines[dash_i].len() - lines[dash_i].trim_start().len();
+    let insert_at = lines
+        .iter()
+        .enumerate()
+        .skip(dash_i + 1)
+        .find(|(_, line)| {
+            !line.trim().is_empty() && line.len() - line.trim_start().len() <= dash_indent
+        })
+        .map(|(j, _)| j)
+        .unwrap_or(lines.len());
+    let pad = " ".repeat(dash_indent + 2);
+    let pad2 = " ".repeat(dash_indent + 4);
+    let pad3 = " ".repeat(dash_indent + 6);
     let scopes = oauth.scopes.join(" ");
     let block = format!(
         "{pad}oauth:\n{pad2}provider: self-hosted\n{pad2}self_hosted:\n{pad3}issuer: {}\n{pad3}client_id: {}\n{pad3}scopes: \"{scopes}\"",
         oauth.issuer, oauth.client_id
     );
     let extra: Vec<&str> = block.lines().collect();
-    lines.splice(i..i, extra);
+    lines.splice(insert_at..insert_at, extra);
     let mut out = lines.join("\n");
     if yaml.ends_with('\n') {
         out.push('\n');
@@ -1396,17 +1407,22 @@ mod tests {
         let again = inject_self_hosted_oauth(&out, &oauth);
         assert_eq!(out.matches("oauth:").count(), 1);
         assert_eq!(again, out);
+        assert!(out.contains("      oauth:\n        provider: self-hosted"));
+        assert!(!out.contains("api_server:\n      oauth:"));
         let no_anchor = inject_self_hosted_oauth(
-            "dashboard:\n  public_url: https://abcde.hermes.dataknife.net\n",
+            "webapp:\n  public_url: https://abcde.hermes.dataknife.net\n",
             &oauth,
         );
         assert!(!no_anchor.contains("oauth:"));
         // Live ConfigMap is decoded (0-indent), not the overlay `|` block.
         let live = "webapp:\n  public_url: https://abcde.hermes.dataknife.net\ndashboard:\n  trusted_proxies:\n    - 10.42.0.0/16\napi_server:\n  enabled: false\n";
         let pinned = inject_self_hosted_oauth(live, &oauth);
-        assert!(pinned.contains("  oauth:\n    provider: self-hosted"));
+        assert!(pinned.contains(
+            "dashboard:\n  trusted_proxies:\n    - 10.42.0.0/16\n  oauth:\n    provider: self-hosted"
+        ));
         assert!(pinned.contains("client_id: hermes-abcde-webapp"));
         assert!(pinned.contains("api_server:\n  enabled: false"));
+        assert!(!pinned.contains("api_server:\n  oauth:"));
         assert_eq!(pinned.matches("oauth:").count(), 1);
     }
 
