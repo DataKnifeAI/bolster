@@ -47,14 +47,16 @@ ConfigMap is mounted with `subPath` — bounce the gateway pod after editing `co
 
 GitLab CI on `main` runs `kubectl --context nprd-apps apply -k deploy/nprd-apps`
 as SA `hermes/hermes-deploy`. First install of that SA is **manual** (it cannot
-grant itself the Role). `ci-rbac.yaml` is **not** in `kustomization.yaml`.
+grant itself the Role). `ci-rbac.yaml` and `operator-rbac.yaml` are **not**
+in `kustomization.yaml`.
 
 ```bash
 kubectl --context nprd-apps apply -f deploy/nprd-apps/ci-rbac.yaml
+kubectl --context nprd-apps apply -f deploy/nprd-apps/operator-rbac.yaml
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
 
-Re-apply `ci-rbac.yaml` when operator SA/Role/RoleBinding grow. Those
+Re-apply `operator-rbac.yaml` when operator SA/Role/RoleBinding grow. Those
 objects stay out of `kustomization.yaml`: GitLab `hermes-deploy` must not
 get roles/rolebindings/serviceaccounts (self-escalation) and cannot grant
 delete verbs it does not hold. Do not grant secrets.

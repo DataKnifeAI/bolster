@@ -71,7 +71,7 @@ spec:
               cpu: 500m
               memory: 256Mi
 ---
-# Operator SA/Role/RoleBinding stay in ci-rbac.yaml (manual). GitLab
+# Operator SA/Role/RoleBinding live in operator-rbac.yaml (manual). GitLab
 # hermes-deploy must not get roles/rolebindings/serviceaccounts — that is
 # self-escalation — and cannot grant delete verbs it does not hold.
 # In-cluster gate for director mutations. App-level trusted proxies is

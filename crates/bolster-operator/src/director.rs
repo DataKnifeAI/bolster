@@ -1085,13 +1085,19 @@ mod tests {
         assert!(gitops.contains("rke2-traefik"));
         assert!(gitops.contains("name: director-ingress"));
         assert!(!gitops.contains("kind: Role"));
-        let rbac = include_str!("../../../deploy/nprd-apps/ci-rbac.yaml");
+        let kust = include_str!("../../../deploy/nprd-apps/kustomization.yaml");
+        assert!(!kust.contains("ci-rbac.yaml"));
+        assert!(!kust.contains("operator-rbac.yaml"));
+        let deploy = include_str!("../../../deploy/nprd-apps/ci-rbac.yaml");
+        assert!(!deploy.contains("resources: [\"secrets\"]"));
+        assert!(!deploy.contains("resources: [\"serviceaccounts\"]"));
+        assert!(!deploy.contains("resources: [\"roles\", \"rolebindings\"]"));
+        let rbac = include_str!("../../../deploy/nprd-apps/operator-rbac.yaml");
+        assert!(rbac.contains("kind: Role"));
+        assert!(rbac.contains("name: bolster-operator"));
         assert!(rbac.contains("persistentvolumeclaims"));
         assert!(rbac.contains("configmaps"));
         assert!(rbac.contains("resources: [\"services\"]"));
-        assert!(!rbac.contains("resources: [\"secrets\"]"));
-        assert!(!rbac.contains("resources: [\"serviceaccounts\"]"));
-        assert!(!rbac.contains("resources: [\"roles\", \"rolebindings\"]"));
     }
 
     #[test]
