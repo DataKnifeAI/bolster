@@ -81,6 +81,7 @@ SSO).
 - [x] List live STS; request / toggle / delete / size against cluster (1-user)
 - [ ] Director Authentik app (group-gated)
 - [x] Request space clones STS + hash Ingress + `{name}-config` (1-user `lee`)
+- [x] Overlay Slice 0 STS is clone template (`replicas: 0`); no apex Ingress
 - [ ] Request space creates `Agent` and binds this SSO user
 
 ### Slice 1 — Inferge on the gateway

@@ -10,7 +10,7 @@ Hand-rolled objects that **M3 will reconcile**. No `HermesAgent`, no Hermeum cha
 | Command | image entrypoint + `args: [gateway, run]` |
 | Data | PVC `/opt/data` on `truenas-csi-nfs` |
 | Desktop | Label **Friday** in Hermes Desktop (not Authentik) |
-| Webapp | Service `gateway:9120` → Traefik `https://hermes.dataknife.net` (apex) and `https://db121.hermes.dataknife.net` (nested, DNS-01) |
+| Webapp | Clone-template STS `gateway` (`replicas: 0`). Live spaces: director Request space → `<hash>.hermes.dataknife.net` |
 | CI | GitHub `main` → [GitLab bolster](https://gitlab.com/dk-raas/dkai/agents/bolster) → apply this overlay |
 
 ## Secret (not in git)
@@ -56,17 +56,19 @@ kubectl --context nprd-apps apply -f deploy/nprd-apps/operator-rbac.yaml
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
 
-Re-apply `operator-rbac.yaml` when operator SA/Role/RoleBinding grow. Those
-objects stay out of `kustomization.yaml`: GitLab `hermes-deploy` must not
-get roles/rolebindings/serviceaccounts (self-escalation) and cannot grant
-delete verbs it does not hold. Do not grant secrets.
+Re-apply `operator-rbac.yaml` when operator SA/Role/RoleBinding grow. Re-apply
+the `hermes-deploy` Role from `ci-rbac.yaml` (not the token Secret) when that
+Role grows (Ingress `delete` for leftover Slice 0). Those objects stay out of
+`kustomization.yaml`: GitLab `hermes-deploy` must not get
+roles/rolebindings/serviceaccounts (self-escalation). GitLab cannot grant
+itself. Do not grant secrets. `deploy-gateway` deletes Ingress `gateway`
+because `apply -k` does not prune.
 
 Nested TLS: overlay `certificate.yaml` is Let's Encrypt DNS-01
 `*.hermes.dataknife.net` via ClusterIssuer `letsencrypt-dns01` (already on
 nprd-apps). Secret `wildcard-hermes-dataknife-net-tls` is written by
-cert-manager, not this Role. Apex Ingress still omits `secretName` (Traefik
-default `*.dataknife.net`). Nested host `db121.hermes.dataknife.net` sets
-`secretName`. Until the Certificate is Ready, apex stays up; nested TLS fails.
+cert-manager, not this Role. Overlay does not publish a Slice 0 Ingress.
+Director Request space SSA-applies per-space Ingress with `secretName`.
 
 Put a kubeconfig for that SA (context name `nprd-apps`, server
 `https://nprd-apps.dataknife.net:6443`) in GitLab project var
@@ -81,16 +83,18 @@ Do not apply DataKnifeAI/gitops-dev#23 (closed Hermeum operator overlay).
 
 ## Desktop (Linux / Mac / browser)
 
-URL is **`https://hermes.dataknife.net`**. Browser / Desktop **Sign in** is
-Authentik (user `lee` on this instance). Session token still works as fallback.
+URL is the space hash host from director Hermes Web
+(`https://<hash>.hermes.dataknife.net`). Extra spaces are session-token until
+`authentik-ensure`. Session token still works as fallback.
 Bolster does not write `gateway-connections.json`. Keep **This device** as
 Primary until you switch.
 
 1. Install [Hermes Desktop](https://hermesagent.com/docs/getting-started/installation)
    (macOS bundle, or `hermes desktop` after the CLI installer).
 2. **Settings → Machines → Add connection → Remote machine**.
-3. Name **Friday**. Machine URL `https://hermes.dataknife.net`.
-4. Authentication **Sign in** (Authentik) **or** **Session token**.
+3. Name **Friday**. Machine URL from director Copy machine URL
+   (`https://<hash>.hermes.dataknife.net`).
+4. Authentication **Session token** until `authentik-ensure` owns the space.
    Token: paste the 43-byte value from a **local file** you already have
    (Linux: `~/.hermes/secrets/hermes-nprd-session-token`). Copy via scp /
    1Password / AirDrop. Do not paste it in chat, tickets, or git. Strip

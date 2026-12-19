@@ -74,9 +74,12 @@ test:
       kubectl kustomize deploy/nprd-apps >/tmp/bolster-nprd.yaml
       grep -q 'kind: StatefulSet' /tmp/bolster-nprd.yaml
       grep -q 'kind: Certificate' /tmp/bolster-nprd.yaml
-      grep -q 'db121.hermes.dataknife.net' /tmp/bolster-nprd.yaml
       grep -q 'kind: NetworkPolicy' /tmp/bolster-nprd.yaml
       grep -q 'name: bolster-operator' /tmp/bolster-nprd.yaml
+      if grep -q 'host: hermes.dataknife.net' /tmp/bolster-nprd.yaml; then
+        echo "overlay must not publish apex hermes.dataknife.net"
+        exit 1
+      fi
       if grep -Eq 'kind:[[:space:]]*(HermesAgent|HelmChart)' /tmp/bolster-nprd.yaml; then
         echo "Slice 0 must not emit HermesAgent or HelmChart"
         exit 1
@@ -179,8 +182,13 @@ deploy-gateway:
     - |
       set -euo pipefail
       CONTEXT="nprd-apps"
-      echo "Applying deploy/nprd-apps (gateway + operator)"
+      echo "Applying deploy/nprd-apps (clone-template STS + operator)"
       kubectl --context "$CONTEXT" apply -k deploy/nprd-apps
+      # apply -k does not prune. Drop leftover Slice 0 Ingress explicitly.
+      # Role Ingress delete is manual (ci-rbac.yaml, not the token Secret).
+      if ! kubectl --context "$CONTEXT" -n hermes delete ingress gateway --ignore-not-found; then
+        echo "leftover Ingress gateway: delete failed; re-apply hermes-deploy Role from ci-rbac.yaml"
+      fi
       SHA_TAG="${CI_COMMIT_SHORT_SHA:-$CI_PIPELINE_ID}"
       DEST="${HARBOR_REGISTRY:-harbor.dataknife.net}/${HARBOR_PROJECT:-library}/${OPERATOR_IMAGE:-bolster-operator}:$SHA_TAG"
       echo "Pinning operator image $DEST"
@@ -198,23 +206,17 @@ deploy-gateway:
         exit 1
       fi
       unset SSL_CERT_FILE
-      gw_ok=0
       dir_ok=0
       for _ in 1 2 3 4 5 6 7 8 9 10; do
-        code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://hermes.dataknife.net/ || true)"
-        echo "https://hermes.dataknife.net -> $code"
-        case "$code" in
-          200|301|302|401|403) gw_ok=1 ;;
-        esac
         dcode="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 https://bolster.dataknife.net/api/health || true)"
         echo "https://bolster.dataknife.net/api/health -> $dcode"
         case "$dcode" in
           200) dir_ok=1 ;;
         esac
-        if [ "$gw_ok" = 1 ] && [ "$dir_ok" = 1 ]; then
+        if [ "$dir_ok" = 1 ]; then
           exit 0
         fi
         sleep 3
       done
-      echo "Gateway or director HTTP did not respond"
+      echo "Director HTTP did not respond"
       exit 1

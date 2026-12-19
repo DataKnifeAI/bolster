@@ -23,9 +23,9 @@ Input is `cluster/namespace/name` (Slice 0: `nprd-apps/hermes/gateway`).
 | Machine URL | `https://<hash>.hermes.dataknife.net` |
 | TLS | one Certificate `*.hermes.dataknife.net`, Let's Encrypt **DNS-01**, operator-owned |
 
-`*.dataknife.net` does not cover a nested label. Apex
-`https://hermes.dataknife.net` is leftover Slice 0 Ingress until cutover;
-director Hermes Web and Copy machine URL are always the hash host. LAN DNS is UniFi **Host (A)**
+`*.dataknife.net` does not cover a nested label. Overlay GitOps does not
+publish `https://hermes.dataknife.net`. Director Hermes Web and Copy machine
+URL are the hash host. LAN DNS is UniFi **Host (A)**
 `*.hermes.dataknife.net` (Alias/CNAME rejects `*`). Collision on 5 hex:
 director retries a new Agent name.
 
@@ -55,8 +55,9 @@ pods are not trusted by CIDR — GitOps `director-ingress` allows only
 Extra spaces get `bolster.dataknife.ai/space` so they do not join the gateway
 Service. Request space also writes `{name}-config` with hash `public_url` and
 no Slice 0 Authentik block (session token until `authentik-ensure`). Delete
-removes that ConfigMap. Overlay `gateway-config` stays Slice 0 apex OIDC until
-Authentik redirect_uris include the hash host.
+removes that ConfigMap. Overlay STS `gateway` is the clone template (`replicas:
+0`); overlay does not publish a Slice 0 Ingress. GitLab `deploy-gateway`
+deletes leftover Ingress `gateway` (`apply -k` does not prune).
 
 Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**
 (monitor glyph), labels on hover. Official girl mark is the same for both
