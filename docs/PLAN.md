@@ -80,6 +80,7 @@ SSO).
 - [x] Director HTTP at `https://bolster.dataknife.net` (operator-owned Ingress)
 - [x] List live STS; request / toggle / delete / size against cluster (1-user)
 - [ ] Director Authentik app (group-gated)
+- [x] Request space clones STS + hash Ingress + `{name}-config` (1-user `lee`)
 - [ ] Request space creates `Agent` and binds this SSO user
 
 ### Slice 1 — Inferge on the gateway

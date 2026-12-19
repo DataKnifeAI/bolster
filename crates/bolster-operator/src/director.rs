@@ -29,8 +29,9 @@ use serde_json::{json, Value};
 
 use crate::spaces::{
     container_resources, default_settings, image_tag, is_hermes_gateway_sts, next_space_name,
-    pvc_name, requests_for, size_fits, size_from_limits, Settings, SizeReq, GATEWAY_APP,
-    OWNER_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_SECRET,
+    pvc_name, requests_for, size_fits, size_from_limits, space_config_name, Settings, SizeReq,
+    GATEWAY_APP, GATEWAY_CONFIG_CM, OWNER_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME,
+    SPACE_LABEL, SPACE_TLS_SECRET,
 };
 
 const HTML: &str = include_str!("../../../web/director.html");
@@ -54,7 +55,7 @@ struct SpaceView {
     hash: String,
     slug: String,
     url: String,
-    /// Hermes Web. Slice 0 stays apex until cutover; extra spaces use the hash host.
+    /// Hermes Web. Always the hash host Bolster manages (`space_public_url`).
     #[serde(rename = "web")]
     web: String,
     owner: String,
@@ -454,17 +455,14 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             .map(|t| t.0.format("%Y-%m-%d").to_string())
             .unwrap_or_else(|| "—".into());
         let last = if replicas <= 0 { "stopped" } else { "live" };
+        let url = space_public_url(agent);
         out.push(SpaceView {
-            url: space_public_url(agent),
-            web: if name == SLICE0_NAME {
-                "https://hermes.dataknife.net".into()
-            } else {
-                space_public_url(agent)
-            },
+            url: url.clone(),
+            web: url,
             authentik: slug.clone(),
             client: format!("{slug}-webapp"),
             note: if name == SLICE0_NAME {
-                "Slice 0. Ingress host is the hash only. Label Friday locally.".into()
+                "Slice 0. Apex Ingress is leftover until cutover. Label Friday locally.".into()
             } else {
                 "Ingress host is the hash only. Label Friday locally.".into()
             },
@@ -529,6 +527,9 @@ async fn remove_space(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
     warn_unless_gone("service", name, svc.delete(name, &dp).await);
     let ing: Api<Ingress> = Api::namespaced(client.clone(), &app.namespace);
     warn_unless_gone("ingress", name, ing.delete(name, &dp).await);
+    let cm: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
+    let cm_name = space_config_name(name);
+    warn_unless_gone("configmap", &cm_name, cm.delete(&cm_name, &dp).await);
     let pvc: Api<PersistentVolumeClaim> = Api::namespaced(client, &app.namespace);
     warn_unless_gone(
         "pvc",
@@ -580,21 +581,57 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         }
         break;
     }
-    let body = clone_sts(&gateway, &app.namespace, &name, &app.owner)?;
-    sts_api.create(&PostParams::default(), &body).await?;
+    let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
+    let gateway_cm = cm_api.get(GATEWAY_CONFIG_CM).await?;
+    let yaml = gateway_cm
+        .data
+        .as_ref()
+        .and_then(|d| d.get("config.yaml"))
+        .ok_or_else(|| anyhow::anyhow!("{GATEWAY_CONFIG_CM} missing config.yaml"))?;
+    let public_url = space_public_url(app.agent(&name));
+    let cm_name = space_config_name(&name);
+    let body = clone_sts(&gateway, &app.namespace, &name, &app.owner, &cm_name)?;
+    cm_api
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(space_config_cm(
+                &app.namespace,
+                &name,
+                &space_config_yaml(yaml, &public_url),
+            ))?,
+        )
+        .await?;
+    let dp = DeleteParams::default();
+    if let Err(err) = sts_api.create(&PostParams::default(), &body).await {
+        warn_unless_gone("configmap", &cm_name, cm_api.delete(&cm_name, &dp).await);
+        return Err(err.into());
+    }
     let svc: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
-    svc.create(
-        &PostParams::default(),
-        &serde_json::from_value(space_service(&app.namespace, &name))?,
-    )
-    .await?;
+    if let Err(err) = svc
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(space_service(&app.namespace, &name))?,
+        )
+        .await
+    {
+        warn_unless_gone("statefulset", &name, sts_api.delete(&name, &dp).await);
+        warn_unless_gone("configmap", &cm_name, cm_api.delete(&cm_name, &dp).await);
+        return Err(err.into());
+    }
     let host = space_ingress_host(app.agent(&name));
     let ing: Api<Ingress> = Api::namespaced(client, &app.namespace);
-    ing.create(
-        &PostParams::default(),
-        &serde_json::from_value(space_ingress(&app.namespace, &name, &host))?,
-    )
-    .await?;
+    if let Err(err) = ing
+        .create(
+            &PostParams::default(),
+            &serde_json::from_value(space_ingress(&app.namespace, &name, &host))?,
+        )
+        .await
+    {
+        warn_unless_gone("service", &name, svc.delete(&name, &dp).await);
+        warn_unless_gone("statefulset", &name, sts_api.delete(&name, &dp).await);
+        warn_unless_gone("configmap", &cm_name, cm_api.delete(&cm_name, &dp).await);
+        return Err(err.into());
+    }
     load_spaces(app).await
 }
 
@@ -603,6 +640,7 @@ fn clone_sts(
     namespace: &str,
     name: &str,
     owner: &str,
+    config_cm: &str,
 ) -> anyhow::Result<StatefulSet> {
     let mut v = serde_json::to_value(src)?;
     v["metadata"] = json!({
@@ -622,7 +660,80 @@ fn clone_sts(
     v["spec"]["replicas"] = json!(1);
     v["spec"]["selector"]["matchLabels"][SPACE_LABEL] = json!(name);
     v["spec"]["template"]["metadata"]["labels"][SPACE_LABEL] = json!(name);
+    pin_config_volume(&mut v, config_cm)?;
     Ok(serde_json::from_value(v)?)
+}
+
+fn pin_config_volume(sts: &mut Value, config_cm: &str) -> anyhow::Result<()> {
+    let vols = sts["spec"]["template"]["spec"]["volumes"]
+        .as_array_mut()
+        .ok_or_else(|| anyhow::anyhow!("gateway STS has no volumes"))?;
+    let mut pinned = 0usize;
+    for vol in vols {
+        let from_cm = vol["configMap"]["name"].as_str();
+        let named_cm = vol["name"].as_str() == Some("config") && from_cm.is_some();
+        let from_gateway = from_cm == Some(GATEWAY_CONFIG_CM);
+        if named_cm || from_gateway {
+            vol["configMap"]["name"] = json!(config_cm);
+            pinned += 1;
+        }
+    }
+    anyhow::ensure!(
+        pinned > 0,
+        "gateway STS has no ConfigMap volume to pin off {GATEWAY_CONFIG_CM}"
+    );
+    Ok(())
+}
+
+fn space_config_cm(namespace: &str, name: &str, yaml: &str) -> Value {
+    json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": space_config_name(name),
+            "namespace": namespace,
+            "labels": {
+                "app.kubernetes.io/name": GATEWAY_APP,
+                "app.kubernetes.io/part-of": "bolster",
+                SPACE_LABEL: name,
+            }
+        },
+        "data": { "config.yaml": yaml }
+    })
+}
+
+/// Hash `public_url`; drop Slice 0 Authentik until `authentik-ensure` owns the space.
+fn space_config_yaml(src: &str, public_url: &str) -> String {
+    let mut out = String::new();
+    let mut skip_until: Option<usize> = None;
+    for line in src.lines() {
+        if let Some(min) = skip_until {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let indent = line.chars().take_while(|c| *c == ' ').count();
+            if indent > min {
+                continue;
+            }
+            skip_until = None;
+        }
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if trimmed == "oauth:" || trimmed.starts_with("oauth:") {
+            skip_until = Some(indent);
+            continue;
+        }
+        if trimmed.starts_with("public_url:") {
+            out.push_str(&" ".repeat(indent));
+            out.push_str("public_url: ");
+            out.push_str(public_url);
+            out.push('\n');
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 fn space_service(namespace: &str, name: &str) -> Value {
@@ -1081,6 +1192,102 @@ mod tests {
     }
 
     #[test]
+    fn extra_space_config_uses_hash_url_without_slice0_oidc() {
+        let src = include_str!("../../../deploy/nprd-apps/configmap.yaml");
+        let yaml = src
+            .split_once("config.yaml: |")
+            .expect("overlay config.yaml")
+            .1;
+        let out = space_config_yaml(yaml, "https://abcde.hermes.dataknife.net");
+        assert!(out.contains("public_url: https://abcde.hermes.dataknife.net"));
+        assert!(!out.contains("public_url: https://hermes.dataknife.net"));
+        assert!(!out.contains("oauth:"));
+        assert!(!out.contains("hermes-webapp"));
+        assert!(out.contains("10.42.0.0/16"));
+        let cm = space_config_cm("hermes", "space-1", &out);
+        assert_eq!(cm["metadata"]["name"], "space-1-config");
+        assert_eq!(cm["metadata"]["labels"][SPACE_LABEL], "space-1");
+    }
+
+    #[test]
+    fn clone_sts_pins_per_space_configmap() {
+        let src: StatefulSet = serde_json::from_value(json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": { "name": "gateway", "namespace": "hermes" },
+            "spec": {
+                "serviceName": "gateway",
+                "selector": {
+                    "matchLabels": {
+                        "app.kubernetes.io/name": GATEWAY_APP,
+                        SPACE_LABEL: "gateway",
+                    }
+                },
+                "template": {
+                    "metadata": { "labels": { SPACE_LABEL: "gateway" } },
+                    "spec": {
+                        "containers": [{ "name": "hermes", "image": "x" }],
+                        "volumes": [{
+                            "name": "config",
+                            "configMap": { "name": GATEWAY_CONFIG_CM }
+                        }]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        let cloned = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config").unwrap();
+        let v = serde_json::to_value(&cloned).unwrap();
+        assert_eq!(
+            v["spec"]["template"]["spec"]["volumes"][0]["configMap"]["name"],
+            "space-1-config"
+        );
+        assert_eq!(
+            v["spec"]["template"]["metadata"]["labels"][SPACE_LABEL],
+            "space-1"
+        );
+    }
+
+    fn gateway_sts_json(volumes: Value) -> StatefulSet {
+        serde_json::from_value(json!({
+            "apiVersion": "apps/v1",
+            "kind": "StatefulSet",
+            "metadata": { "name": "gateway", "namespace": "hermes" },
+            "spec": {
+                "serviceName": "gateway",
+                "selector": {
+                    "matchLabels": {
+                        "app.kubernetes.io/name": GATEWAY_APP,
+                        SPACE_LABEL: "gateway",
+                    }
+                },
+                "template": {
+                    "metadata": { "labels": { SPACE_LABEL: "gateway" } },
+                    "spec": {
+                        "containers": [{ "name": "hermes", "image": "x" }],
+                        "volumes": volumes
+                    }
+                }
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn clone_sts_fails_when_config_volume_missing() {
+        let src = gateway_sts_json(json!([]));
+        let err = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config").unwrap_err();
+        assert!(err.to_string().contains("no ConfigMap volume"));
+    }
+
+    #[test]
+    fn clone_sts_does_not_rewrite_emptydir_named_config() {
+        let src = gateway_sts_json(json!([{ "name": "config", "emptyDir": {} }]));
+        let err = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config").unwrap_err();
+        assert!(err.to_string().contains("no ConfigMap volume"));
+    }
+
+    #[test]
     fn overlay_isolates_gateway_service() {
         let svc = include_str!("../../../deploy/nprd-apps/service.yaml");
         let sts = include_str!("../../../deploy/nprd-apps/statefulset.yaml");
@@ -1109,6 +1316,8 @@ mod tests {
         assert!(rbac.contains("persistentvolumeclaims"));
         assert!(rbac.contains("configmaps"));
         assert!(rbac.contains("resources: [\"services\"]"));
+        assert!(rbac.contains("resources: [\"configmaps\"]"));
+        assert!(rbac.contains("\"create\", \"update\", \"patch\", \"delete\""));
     }
 
     #[test]
