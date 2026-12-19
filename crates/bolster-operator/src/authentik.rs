@@ -681,7 +681,10 @@ fn env_auth_spec() -> Result<bolster_crd::AgentAuthSpec, Error> {
         "session-token" => AgentAuthMode::SessionToken,
         _ => AgentAuthMode::Oidc,
     };
-    let users = env::var("BOLSTER_OIDC_USERS").unwrap_or_default();
+    let users = match env::var("BOLSTER_OIDC_USERS") {
+        Ok(s) if !s.trim().is_empty() => s,
+        _ => required_env("BOLSTER_DEFAULT_OWNER")?,
+    };
     Ok(AgentAuthSpec {
         mode,
         public_url: env::var("BOLSTER_OIDC_PUBLIC_URL").ok(),
@@ -736,6 +739,10 @@ mod tests {
             super::required_env_value("BOLSTER_CLUSTER", " nprd-apps ").unwrap(),
             "nprd-apps"
         );
+        assert!(matches!(
+            super::required_env_value("BOLSTER_DEFAULT_OWNER", ""),
+            Err(Error::MissingEnv("BOLSTER_DEFAULT_OWNER"))
+        ));
     }
 
     fn list(results: Value) -> ResponseTemplate {
@@ -858,8 +865,8 @@ mod tests {
         assert_eq!(ensured.provider_pk, 7);
         assert_eq!(ensured.bound_users, vec!["lee"]);
         assert_eq!(
-            ensured.dashboard_oauth("https://auth.dataknife.net").issuer,
-            "https://auth.dataknife.net/application/o/hermes-db121/"
+            ensured.dashboard_oauth("https://idp.example.test").issuer,
+            "https://idp.example.test/application/o/hermes-db121/"
         );
     }
 

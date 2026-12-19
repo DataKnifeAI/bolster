@@ -113,37 +113,42 @@ Env override (token, skips the form): `HERMES_DESKTOP_REMOTE_URL` +
 and [webapp-auth](https://hermesagent.com/docs/user-guide/features/webapp-auth).
 
 Authentik objects live on **prd-apps**. The operator creates them (Request
-space + extra-space reconcile). Token is secret `bolster-authentik` key
-`AUTHENTIK_TOKEN` (optional so GitOps apply does not crash the director if the
-secret is missing). Out of band, like `hermes-gateway-env`. Do not put the token
-in git or grant the operator Role `secrets`.
+space + extra-space reconcile). Issuer URL and API token are Secret
+`bolster-authentik` keys `AUTHENTIK_URL` and `AUTHENTIK_TOKEN` (optional so
+GitOps apply does not crash the director if the secret is missing). Out of
+band, like `hermes-gateway-env`. Overlay does not pin the issuer host or an
+OIDC user list — users are `BOLSTER_DEFAULT_OWNER` / space owner (optional
+`BOLSTER_OIDC_USERS` override). Do not put the token in git or grant the
+operator Role `secrets`.
 
 ```bash
-# From a local file you already have. Not bootstrap. Not postgres.
+# From env + a local token file you already have. Not bootstrap. Not postgres.
 kubectl --context nprd-apps -n hermes create secret generic bolster-authentik \
+  --from-literal=AUTHENTIK_URL="$AUTHENTIK_URL" \
   --from-file=AUTHENTIK_TOKEN=/path/you/already/have
 ```
 
 CLI one-shot (optional; director owns the live path):
 
 ```bash
-export AUTHENTIK_URL=https://auth.dataknife.net
+export AUTHENTIK_URL
 export AUTHENTIK_TOKEN  # from the environment / a local file you already have
-export BOLSTER_CLUSTER=nprd-apps
-export BOLSTER_NAMESPACE=hermes
+export BOLSTER_CLUSTER
+export BOLSTER_NAMESPACE
+export BOLSTER_DEFAULT_OWNER
 export BOLSTER_AGENT_NAME=space-1
-export BOLSTER_OIDC_PUBLIC_URL=https://fb906.hermes.dataknife.net
-export BOLSTER_OIDC_USERS=lee
+export BOLSTER_OIDC_PUBLIC_URL
+# optional: export BOLSTER_OIDC_USERS=user1,user2
 cargo run -p bolster-operator -- authentik-ensure
 ```
 
 That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
-`https://<hash>.hermes.dataknife.net/auth/callback`, bound to **`lee`** only.
-Authentik application name is the space name (`space-1`). Backend slug is `hermes-<hash>` of
-`cluster/namespace/name` (`nprd-apps/hermes/space-1` → `hermes-fb906`,
-client `hermes-fb906-webapp`). Ingress host is
-`<hash>.hermes.dataknife.net`. Users must already exist in Authentik. Keep
+`https://<hash>.hermes.dataknife.net/auth/callback`, bound to the space owner
+(or `BOLSTER_OIDC_USERS`). Users must already exist in Authentik. Authentik
+application name is the space name (`space-1`). Backend slug is `hermes-<hash>` of
+`cluster/namespace/name`. Ingress host is
+`<hash>.hermes.dataknife.net`. Keep
 `HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.
 
 ## PVC home (not git)
