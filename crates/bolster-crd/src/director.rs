@@ -46,6 +46,10 @@ mod tests {
         assert!(HTML.contains("/api/settings"));
         assert!(HTML.contains("s.web || s.url"));
         assert!(HTML.contains("if (!w) location.href"));
+        assert!(
+            !HTML.contains("https://hermes.dataknife.net"),
+            "Hermes Web is s.web || s.url (hash host), not hardcoded apex"
+        );
     }
 
     #[test]

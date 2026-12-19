@@ -11,7 +11,12 @@ pub const SIZE_ANNOTATION: &str = "bolster.dataknife.ai/size";
 pub const SETTINGS_CM: &str = "bolster-director-settings";
 pub const SLICE0_NAME: &str = "gateway";
 pub const GATEWAY_APP: &str = "hermes-gateway";
+pub const GATEWAY_CONFIG_CM: &str = "gateway-config";
 pub const SPACE_TLS_SECRET: &str = "wildcard-hermes-dataknife-net-tls";
+
+pub fn space_config_name(name: &str) -> String {
+    format!("{name}-config")
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SizeTpl {
