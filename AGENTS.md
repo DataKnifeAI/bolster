@@ -1,7 +1,13 @@
-# AGENTS
-
-Cursor agent guidance lives in `.cursor/rules/` (org common rule plus any project overrides).
+# Agent instructions
 
 Rust Kubernetes operator: Hermes gateway runtime (StatefulSet, Webapp 9120) plus command plane (ACP, Inferge tasks). Not hermeum. Coder is not the agent host.
 
-`make ci` is fmt + clippy `-D warnings` + tests (`--locked`). Harbor image is cargo-chef on `rust:1.89` then distroless — do not COPY `rust-toolchain.toml` into the Docker planner. See [docs/BUILD.md](docs/BUILD.md). Director chrome: [docs/DIRECTOR.md](docs/DIRECTOR.md).
+Follow org defaults: https://github.com/DataKnifeAI/.github/blob/main/AGENTS.md
+Shared skills: https://github.com/DataKnifeAI/agent-skills
+
+Do not add vendor-only instruction files (`CLAUDE.md`, `.cursorrules`, Copilot
+copies, Cursor `.mdc`).
+
+## This repository
+
+Rust Kubernetes operator: Hermes gateway runtime (StatefulSet, Webapp 9120) plus command plane (ACP, Inferge tasks). Not hermeum. Coder is not the agent host.
