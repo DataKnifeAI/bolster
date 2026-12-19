@@ -836,16 +836,29 @@ fn inject_self_hosted_oauth(yaml: &str, oauth: &crate::authentik::DashboardOauth
     if yaml.contains(&format!("client_id: {}", oauth.client_id)) {
         return yaml.to_string();
     }
+    let mut lines: Vec<&str> = yaml.lines().collect();
+    let Some(i) = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("api_server:"))
+    else {
+        return yaml.to_string();
+    };
+    let indent = lines[i].len() - lines[i].trim_start().len();
+    let pad = " ".repeat(indent + 2);
+    let pad2 = " ".repeat(indent + 4);
+    let pad3 = " ".repeat(indent + 6);
     let scopes = oauth.scopes.join(" ");
     let block = format!(
-        "      oauth:\n        provider: self-hosted\n        self_hosted:\n          issuer: {}\n          client_id: {}\n          scopes: \"{scopes}\"\n",
+        "{pad}oauth:\n{pad2}provider: self-hosted\n{pad2}self_hosted:\n{pad3}issuer: {}\n{pad3}client_id: {}\n{pad3}scopes: \"{scopes}\"",
         oauth.issuer, oauth.client_id
     );
-    if let Some((head, tail)) = yaml.split_once("    api_server:") {
-        format!("{head}{block}    api_server:{tail}")
-    } else {
-        yaml.to_string()
+    let extra: Vec<&str> = block.lines().collect();
+    lines.splice(i..i, extra);
+    let mut out = lines.join("\n");
+    if yaml.ends_with('\n') {
+        out.push('\n');
     }
+    out
 }
 
 async fn maybe_pin_oauth(app: &App, agent: AgentRef<'_>, public_url: &str, yaml: String) -> String {
@@ -1388,6 +1401,13 @@ mod tests {
             &oauth,
         );
         assert!(!no_anchor.contains("oauth:"));
+        // Live ConfigMap is decoded (0-indent), not the overlay `|` block.
+        let live = "webapp:\n  public_url: https://abcde.hermes.dataknife.net\ndashboard:\n  trusted_proxies:\n    - 10.42.0.0/16\napi_server:\n  enabled: false\n";
+        let pinned = inject_self_hosted_oauth(live, &oauth);
+        assert!(pinned.contains("  oauth:\n    provider: self-hosted"));
+        assert!(pinned.contains("client_id: hermes-abcde-webapp"));
+        assert!(pinned.contains("api_server:\n  enabled: false"));
+        assert_eq!(pinned.matches("oauth:").count(), 1);
     }
 
     #[test]
