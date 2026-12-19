@@ -1157,12 +1157,11 @@ function usageGraphs(obj) {
   const mem = stopped ? series(0, 24, 4, 1) : series(2.1, 24, 52, 12);
   const disk = stopped ? series(0, 24, 8, 1) : series(0.4, 24, 41, 4);
   const net = stopped ? series(0, 24, 1, 1) : series(3.3, 24, 22, 14);
-  const diskCap = obj.diskCap || t.disk;
-  const diskNow = stopped ? "0" : "—";
+  const diskNow = obj.pvc || (stopped ? "0" : obj.disk) || "0";
   return `<div class="usage">
     ${usageCard("CPU", stopped ? "0.04" : "1.2", t.cpu + " cores", stopped ? 2 : 61, cpu, "%")}
     ${usageCard("Memory", stopped ? "80 MiB" : "2.7 GiB", t.mem, stopped ? 4 : 68, mem, "GiB")}
-    ${usageCard("Disk", diskNow, diskCap, stopped ? 0 : 41, disk, "GiB")}
+    ${usageCard("Disk", stopped ? "0" : diskNow, t.disk, stopped ? 0 : 41, disk, "GiB")}
     ${usageCard("Network", stopped ? "0" : "12 Mbps", "1 Gbps", stopped ? 1 : 28, net, "Mbps")}
   </div>`;
 }
