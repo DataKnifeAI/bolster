@@ -767,10 +767,19 @@ async fn pin_space_oidc(app: &App, name: &str) -> anyhow::Result<()> {
     let public_url = space_public_url(agent);
     let issuer_base = authentik_url()?;
     let ensured = crate::authentik::ensure_space(agent, &public_url, &oidc_users(app)).await?;
-    let yaml = inject_self_hosted_oauth(
-        &space_config_yaml(&src, &public_url),
-        &ensured.dashboard_oauth(&issuer_base),
-    );
+    let oauth = ensured.dashboard_oauth(&issuer_base);
+    let yaml = inject_self_hosted_oauth(&space_config_yaml(&src, &public_url), &oauth);
+    let client_id_line = format!("client_id: {}", oauth.client_id);
+    if !(yaml.contains("oauth:")
+        && yaml.contains("provider: self-hosted")
+        && yaml.contains(&client_id_line))
+    {
+        tracing::warn!(
+            space = %name,
+            "inject left config.yaml without dashboard.oauth for this space; skip STS restart"
+        );
+        return Ok(());
+    }
     cm_api
         .patch(
             &cm_name,
@@ -778,24 +787,62 @@ async fn pin_space_oidc(app: &App, name: &str) -> anyhow::Result<()> {
             &Patch::Merge(json!({ "data": { "config.yaml": yaml } })),
         )
         .await?;
+    // config.yaml is a subPath mount; annotation oidc alone does not remount.
     let sts: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
     sts.patch(
         name,
         &PatchParams::default(),
-        &Patch::Merge(json!({
-            "spec": {
-                "template": {
-                    "metadata": {
-                        "annotations": {
-                            "bolster.dataknife.ai/oidc": oidc_backend_slug(agent)
-                        }
-                    }
-                }
-            }
-        })),
+        &Patch::Merge(oidc_rollout_patch(
+            &oidc_backend_slug(agent),
+            &rfc3339_utc_now(),
+        )),
     )
     .await?;
     Ok(())
+}
+
+fn rfc3339_utc_now() -> String {
+    let unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(1);
+    rfc3339_utc_secs(unix)
+}
+
+/// Civil date from Unix seconds (UTC). Howard Hinnant's `civil_from_days`.
+fn rfc3339_utc_secs(unix: u64) -> String {
+    let z = unix as i64 / 86400 + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    let rem = unix % 86400;
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+fn oidc_rollout_patch(slug: &str, restarted_at: &str) -> Value {
+    json!({
+        "spec": {
+            "template": {
+                "metadata": {
+                    "annotations": {
+                        "bolster.dataknife.ai/oidc": slug,
+                        "kubectl.kubernetes.io/restartedAt": restarted_at
+                    }
+                }
+            }
+        }
+    })
 }
 
 /// Hash `public_url`; drop leftover Slice 0 Authentik, then pin this space's client.
@@ -1424,6 +1471,18 @@ mod tests {
         assert!(pinned.contains("api_server:\n  enabled: false"));
         assert!(!pinned.contains("api_server:\n  oauth:"));
         assert_eq!(pinned.matches("oauth:").count(), 1);
+        let roll = oidc_rollout_patch("hermes-abcde", "2026-12-19T18:32:30Z");
+        assert_eq!(
+            roll["spec"]["template"]["metadata"]["annotations"]["bolster.dataknife.ai/oidc"],
+            "hermes-abcde"
+        );
+        assert_eq!(
+            roll["spec"]["template"]["metadata"]["annotations"]
+                ["kubectl.kubernetes.io/restartedAt"],
+            "2026-12-19T18:32:30Z"
+        );
+        assert_eq!(rfc3339_utc_secs(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339_utc_secs(1_700_000_000), "2023-11-14T22:13:20Z");
     }
 
     #[test]
