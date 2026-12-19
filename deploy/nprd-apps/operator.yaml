@@ -40,7 +40,8 @@ spec:
             - name: BOLSTER_DEFAULT_OWNER
               value: lee
             - name: BOLSTER_DIRECTOR_MUTATE_CIDRS
-              value: 192.168.14.0/24
+              # nprd nodes + workstation VLAN (Hermes desktop / this LAN).
+              value: 192.168.14.0/24,192.168.3.0/24
             - name: BOLSTER_DIRECTOR_TRUSTED_PROXIES
               # RKE2 pod CIDR. Empty env denies the Traefik XFF path.
               # director-ingress NetworkPolicy is the in-cluster gate

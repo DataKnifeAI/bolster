@@ -1216,9 +1216,9 @@ function inspect(s, admin) {
     </div>
     <div class="actions">
       <div class="pack">
-        <button type="button" class="btn primary icon" data-open="${s.url}" aria-label="Hermes Web">${ic.web}</button>
+        <button type="button" class="btn primary icon" data-open="${esc(s.web || s.url)}" aria-label="Hermes Web">${ic.web}</button>
         <button type="button" class="btn primary icon" data-deeplink="${deep}" aria-label="Hermes Desktop">${ic.desk}</button>
-        <button type="button" class="btn icon" data-copy="${s.url}" aria-label="Copy machine URL">${ic.copy}</button>
+        <button type="button" class="btn icon" data-copy="${esc(s.url)}" aria-label="Copy machine URL">${ic.copy}</button>
       </div>
       <div class="pack">
         <button type="button" class="btn icon ${stopped ? "start" : "stop"}" ${s.owner ? "" : "disabled"} data-${stopped ? "toggle" : "stop"}="${s.name}" data-kind="space" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
@@ -1632,7 +1632,11 @@ document.body.addEventListener("click", (e) => {
       .then(st => { applySettings(st); toast("denied"); render(); })
       .catch(err => toast(String(err.message || err)));
   }
-  else if (t.dataset.open) window.open(t.dataset.open, "_blank", "noopener");
+  else if (t.dataset.open) {
+    const u = t.dataset.open;
+    const w = window.open(u, "_blank", "noopener");
+    if (!w) location.href = u;
+  }
   else if (t.dataset.copy) copy(t.dataset.copy);
   else if (t.dataset.request) requestSpace();
   else if (t.dataset.deleteConfirm) {

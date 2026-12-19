@@ -44,6 +44,8 @@ mod tests {
         assert!(HTML.contains("method: \"DELETE\""));
         assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(name) + \"/toggle\""));
         assert!(HTML.contains("/api/settings"));
+        assert!(HTML.contains("s.web || s.url"));
+        assert!(HTML.contains("if (!w) location.href"));
     }
 
     #[test]
