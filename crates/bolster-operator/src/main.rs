@@ -9,6 +9,7 @@ use bolster_crd::{API_GROUP, API_VERSION};
 
 mod authentik;
 mod director;
+mod spaces;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

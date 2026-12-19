@@ -37,6 +37,15 @@ spec:
               value: hermes
             - name: BOLSTER_DIRECTOR_BIND
               value: 0.0.0.0:8080
+            - name: BOLSTER_DEFAULT_OWNER
+              value: lee
+            - name: BOLSTER_DIRECTOR_MUTATE_CIDRS
+              value: 192.168.14.0/24
+            - name: BOLSTER_DIRECTOR_TRUSTED_PROXIES
+              # RKE2 pod CIDR. Empty env denies the Traefik XFF path.
+              # director-ingress NetworkPolicy is the in-cluster gate
+              # (kube-system/rke2-traefik only), not this CIDR alone.
+              value: 10.42.0.0/16
           ports:
             - name: http
               containerPort: 8080
@@ -61,3 +70,76 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: bolster-operator
+  namespace: hermes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: bolster-operator
+  namespace: hermes
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: bolster-operator
+  namespace: hermes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: bolster-operator
+subjects:
+  - kind: ServiceAccount
+    name: bolster-operator
+    namespace: hermes
+---
+# In-cluster gate for director mutations. App-level trusted proxies is
+# 10.42.0.0/16 (RKE2 pods); this policy is what stops other pods spoofing
+# X-Forwarded-For. Same Traefik + LAN shape as gateway-ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: director-ingress
+  namespace: hermes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bolster-operator
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rke2-traefik
+        - ipBlock:
+            cidr: 192.168.14.0/24
+      ports:
+        - protocol: TCP
+          port: 8080

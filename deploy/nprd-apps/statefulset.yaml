@@ -3,6 +3,9 @@ kind: StatefulSet
 metadata:
   name: gateway
   namespace: hermes
+  annotations:
+    bolster.dataknife.ai/owner: lee
+    bolster.dataknife.ai/size: medium
 spec:
   serviceName: gateway
   replicas: 1
@@ -14,6 +17,7 @@ spec:
       labels:
         app.kubernetes.io/name: hermes-gateway
         app.kubernetes.io/part-of: bolster
+        bolster.dataknife.ai/space: gateway
     spec:
       securityContext:
         runAsUser: 10000

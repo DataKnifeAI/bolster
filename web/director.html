@@ -598,14 +598,29 @@ function hydrate(s) {
   x.yaml = x.yaml || yamlFor(x);
   return x;
 }
+async function apiJson(path, opt) {
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.status);
+  return data;
+}
+function applySpaces(data) {
+  if (!Array.isArray(data)) throw new Error("bad");
+  spaces = data.map(hydrate);
+  if (spaces.length && !spaces.some(s => s.name === selected)) selected = spaces[0].name;
+}
+function applySettings(st) {
+  if (!st || typeof st !== "object") return;
+  if (st.templates) templates = st.templates;
+  if (st.hardTop) hardTop = st.hardTop;
+  if (Array.isArray(st.sizeReqs)) sizeReqs = st.sizeReqs;
+}
 async function loadSpaces() {
   try {
     const r = await fetch("/api/spaces");
     if (!r.ok) throw new Error(r.status);
-    const data = await r.json();
-    if (!Array.isArray(data) || !data.length) throw new Error("empty");
-    spaces = data.map(hydrate);
-    if (!spaces.some(s => s.name === selected)) selected = spaces[0].name;
+    applySpaces(await r.json());
+    try { applySettings(await apiJson("/api/settings")); } catch (_) {}
   } catch (e) { /* file:// or demo fallback */ }
 }
 let selected = "gateway";
@@ -798,29 +813,22 @@ function deleteSpace(name) {
   const s = spaces.find(x => x.name === name);
   if (!s || s.owner !== me) return;
   closeOauth();
-  spaces = spaces.filter(x => x.name !== name);
-  if (selected === name) selected = (mine()[0] || spaces[0] || {}).name || "";
-  if (auditPick === name) auditPick = selected;
-  toast(name + " deleted");
-  render();
+  apiJson("/api/spaces/" + encodeURIComponent(name), { method: "DELETE" })
+    .then(data => {
+      applySpaces(data);
+      if (selected === name) selected = (mine()[0] || spaces[0] || {}).name || "";
+      if (auditPick === name) auditPick = selected;
+      toast(name + " deleted");
+      render();
+    })
+    .catch(err => toast(String(err.message || err)));
 }
 function toggle(name) {
   const s = spaces.find(x => x.name === name);
   if (!s || !s.owner) return;
-  fetch("/api/spaces/" + encodeURIComponent(name) + "/toggle", { method: "POST" })
-    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(data => { if (Array.isArray(data)) spaces = data.map(hydrate); toast(name + " updated"); render(); })
-    .catch(() => {
-      s.phase = s.phase === "running" ? "stopped" : "running";
-      s.replicas = s.phase === "running" ? Math.max(1, s.replicas || 1) : 0;
-      s.last = "just now";
-      if (s.phase === "stopped") s.procs = [];
-      else if (!s.procs || !s.procs.length) s.procs = [
-        { id: "gw", kind: "gateway", name: "hermes serve", cpu: "4%", mem: "180 MiB", age: "now" },
-        { id: "main", kind: "agent", name: "session", cpu: "2%", mem: "90 MiB", age: "now" },
-      ];
-      toast(s.name + " " + s.phase); render();
-    });
+  apiJson("/api/spaces/" + encodeURIComponent(name) + "/toggle", { method: "POST" })
+    .then(data => { applySpaces(data); toast(name + " updated"); render(); })
+    .catch(err => toast(String(err.message || err)));
 }
 function nextHash() {
   for (let i = 0; i < 16; i++) {
@@ -830,19 +838,9 @@ function nextHash() {
   throw new Error("space hash collision");
 }
 function requestSpace() {
-  fetch("/api/spaces", { method: "POST" }).then(async r => {
-    if (r.status === 501) {
-      toast("request space waits on Agent reconcile");
-      return;
-    }
-    if (r.ok) {
-      const data = await r.json();
-      if (Array.isArray(data)) spaces = data.map(hydrate);
-      showTab("spaces");
-      return;
-    }
-    throw new Error(r.status);
-  }).catch(() => requestSpaceDemo());
+  apiJson("/api/spaces", { method: "POST" })
+    .then(data => { applySpaces(data); showTab("spaces"); toast("space ready"); })
+    .catch(err => toast(String(err.message || err)));
 }
 function requestSpaceDemo() {
   const warm = spaces.find(s => s.phase === "unclaimed");
@@ -1291,7 +1289,11 @@ function saveSizes(form) {
   if (bad) { toast(bad + " over limit"); return; }
   hardTop = nextTop;
   templates = next;
-  toast("sizes saved");
+  apiJson("/api/settings", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ templates, hardTop, sizeReqs }),
+  }).then(st => { applySettings(st); toast("sizes saved"); }).catch(err => toast(String(err.message || err)));
 }
 function renderAudit() {
   const fold = $("audit").querySelector("details.adv");
@@ -1590,9 +1592,12 @@ document.body.addEventListener("click", (e) => {
     if (pendingReq("space", s.name)) { toast("already pending"); return; }
     if (!sizeFits(to)) { toast(to + " over hard top"); return; }
     if (SIZE_ORDER.indexOf(to) <= SIZE_ORDER.indexOf(s.size)) { toast("increases only"); return; }
-    sizeReqs.push({ id: "r" + Date.now(), kind: "space", name: s.name, from: s.size, to, by: me, status: "pending" });
-    toast("requested " + to);
-    render();
+    apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/size-request", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ to }),
+    }).then(st => { applySettings(st); toast("requested " + to); render(); })
+      .catch(err => toast(String(err.message || err)));
   }
   else if (t.dataset.sizeReq) {
     const s = spaces.find(x => x.name === t.dataset.sizeReq);
@@ -1605,12 +1610,27 @@ document.body.addEventListener("click", (e) => {
   else if (t.dataset.sizeOk) {
     const r = sizeReqs.find(x => x.id === t.dataset.sizeOk);
     if (!r) return;
-    const obj = r.kind === "worker" ? workers.find(x => x.name === r.name) : spaces.find(x => x.name === r.name);
-    if (obj && applySize(obj, r.to)) { r.status = "approved"; toast("approved " + r.to); render(); }
+    if (r.kind === "worker") {
+      const obj = workers.find(x => x.name === r.name);
+      if (obj && applySize(obj, r.to)) { r.status = "approved"; toast("approved " + r.to); render(); }
+      return;
+    }
+    apiJson("/api/size-requests/" + encodeURIComponent(r.id) + "/approve", { method: "POST" })
+      .then(async st => {
+        applySettings(st);
+        try { applySpaces(await apiJson("/api/spaces")); } catch (_) {}
+        toast("approved " + r.to);
+        render();
+      })
+      .catch(err => toast(String(err.message || err)));
   }
   else if (t.dataset.sizeNo) {
     const r = sizeReqs.find(x => x.id === t.dataset.sizeNo);
-    if (r) { r.status = "denied"; toast("denied"); render(); }
+    if (!r) return;
+    if (r.kind === "worker") { r.status = "denied"; toast("denied"); render(); return; }
+    apiJson("/api/size-requests/" + encodeURIComponent(r.id) + "/deny", { method: "POST" })
+      .then(st => { applySettings(st); toast("denied"); render(); })
+      .catch(err => toast(String(err.message || err)));
   }
   else if (t.dataset.open) window.open(t.dataset.open, "_blank", "noopener");
   else if (t.dataset.copy) copy(t.dataset.copy);
@@ -1661,8 +1681,18 @@ document.body.addEventListener("submit", (e) => {
   e.preventDefault();
   if (form.dataset.cfg) { saveCfg(form.dataset.cfg, form); return; }
   if (form.dataset.adminSize) {
-    const s = spaces.find(x => x.name === form.dataset.adminSize) || workers.find(x => x.name === form.dataset.adminSize);
-    if (s && applySize(s, form.size.value)) { toast("size " + s.size); render(); }
+    const s = spaces.find(x => x.name === form.dataset.adminSize);
+    const w = workers.find(x => x.name === form.dataset.adminSize);
+    if (s) {
+      apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/size", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ size: form.size.value }),
+      }).then(data => { applySpaces(data); toast("size " + form.size.value); render(); })
+        .catch(err => toast(String(err.message || err)));
+      return;
+    }
+    if (w && applySize(w, form.size.value)) { toast("size " + w.size); render(); }
     return;
   }
   if (form.hasAttribute("data-worker-new")) {
