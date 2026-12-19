@@ -62,3 +62,18 @@ Hermes Webapp IA (left sidebar, Mona Sans / Oswald, 15px, `0.5rem`). Light is
 Desktop nous-alt (`#F8FAFF`, accent `#0053FD`). Dark is deeper navy than
 nous-alt `#0D2F86`: canvas `#06102A`, chrome `#040C1F`, card `#0A1A42`, accent
 `#4a84fe`.
+
+Knife lockup is **BOLSTER / DIRECTOR**. Spaces tagline: *You set direction.
+Hermes grows with the work — on infrastructure you own.* Theme is one 36px
+Auto → Light → Dark icon next to red logout in the pagehead. Live pulse is
+centered in the aside footer.
+
+Inspect packs: Hermes Web / Desktop / Copy URL, then start/stop, delete,
+request-increase (larger sets only). Size lives in Space stats (not Host /
+Runtime). List titles are **Hermes - \<hash\>** with a phase dot. Stop/Delete
+confirm as **Stop Space** / **Delete Space** (Worker on Fleet). Delete: *You
+will lose your data on …* plus red *This cannot be undone.*
+
+Audit: Spaces table, one filter under the list, Requests, collapsible Template
+settings (**Limit** + small/medium/large, save on edit). Fleet matches Spaces
+split with extra worker controls; size is under Settings.

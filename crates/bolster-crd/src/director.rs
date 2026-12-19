@@ -75,4 +75,18 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn chrome_stop_delete_are_space_or_worker() {
+        assert!(HTML.contains("Stop ${label}"));
+        assert!(HTML.contains("Delete ${label}"));
+        assert!(!HTML.contains("Stop Hermes"));
+        assert!(!HTML.contains("Delete Hermes"));
+        assert!(HTML.contains("You will lose your data on"));
+        assert!(!HTML.contains("your Hermes data"));
+        assert!(HTML.contains("This cannot be undone"));
+        assert!(HTML.contains("data-size-req"));
+        assert!(HTML.contains("class=\"audit-h\""));
+        assert!(HTML.contains("function esc("));
+    }
 }
