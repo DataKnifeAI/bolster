@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Approved director chrome. Demo data (lee / nprd-apps). Not served until director HTTP. Friday is Desktop-only. -->
+<!-- Approved director chrome. Demo data (lee / nprd-apps). Friday is Desktop-only. -->
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
@@ -19,6 +19,7 @@
     --midground: #0053FD;
     --ok: #1f8a65;
     --warn: #db704b;
+    --danger: #dc2626;
     --on-accent: #FCFCFC;
     --border: color-mix(in srgb, #0053FD 22%, transparent);
     --scrim: rgba(23, 23, 26, 0.45);
@@ -33,6 +34,7 @@
     --midground: #4a84fe;
     --ok: #7ddea8;
     --warn: #FFD08A;
+    --danger: #f87171;
     --on-accent: #FCFCFC;
     --border: #1A3A78;
     --scrim: rgba(4, 10, 28, 0.72);
@@ -54,19 +56,22 @@
     display: grid; grid-template-rows: auto 1fr auto;
     background: var(--chrome); border-right: 1px solid var(--border);
   }
-  .brand {
-    padding: 18px 16px 12px;
-    font-family: var(--display); font-weight: 400; font-size: 18px;
-    letter-spacing: 0.08em; text-transform: uppercase;
-    color: var(--midground);
+  .brand { padding: 14px 12px 10px; color: var(--midground); }
+  .brand .mark { width: 100%; height: auto; display: block; overflow: visible; }
+  .brand .mark .steel { fill: currentColor; }
+  .brand .mark .edge { fill: none; stroke: currentColor; stroke-width: 1.2; }
+  .brand .mark .rivet { fill: var(--chrome); stroke: currentColor; stroke-width: 1; }
+  .brand .mark .name {
+    fill: var(--foreground); font-family: var(--display); font-size: 20px;
+    letter-spacing: 0.16em; font-weight: 400;
   }
-  .brand small {
-    display: block; margin-top: 4px; font-family: var(--sans);
-    letter-spacing: 0.04em; font-weight: 500; color: var(--muted);
-    font-size: 12px; text-transform: none;
+  .brand .mark .sub {
+    fill: var(--muted); font-family: var(--sans); font-size: 9px;
+    letter-spacing: 0.22em; font-weight: 600;
   }
-  nav { padding: 8px; overflow: auto; }
-  .sec { margin: 14px 8px 6px; font-size: 12px; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; }
+  nav { padding: 8px; overflow: auto; display: grid; align-content: start; gap: 4px; }
+  .nav-group { display: grid; gap: 2px; }
+  .sec { margin: 10px 8px 4px; font-size: 12px; letter-spacing: 0.12em; color: var(--muted); font-weight: 600; }
   nav button {
     width: 100%; display: flex; align-items: center; gap: 10px;
     background: transparent; border: 0; border-radius: var(--radius);
@@ -75,25 +80,35 @@
   nav button svg { width: 16px; height: 16px; flex: none; }
   nav button:hover { color: var(--foreground); background: var(--card); }
   nav button[aria-current="page"] { color: var(--midground); background: var(--card); }
+  .head-end { margin-left: auto; display: flex; align-items: center; gap: 14px; flex: none; }
+  .who { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  .who b { color: var(--foreground); font-weight: 600; }
+  .head-end .btn.icon { min-width: 36px; min-height: 36px; padding: 8px; }
   .strip {
-    border-top: 1px solid var(--border); padding: 12px 14px;
-    font-size: 12px; color: var(--muted); display: grid; gap: 8px;
+    padding: 12px 14px 28px;
+    display: flex; justify-content: center;
   }
-  .strip b { color: var(--foreground); font-weight: 600; }
-  .live { color: var(--ok); font-family: var(--mono); }
-  .theme { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .theme button {
-    min-height: 32px; border: 1px solid var(--border); border-radius: var(--radius);
-    background: transparent; font-size: 12px;
+  .plat { display: flex; align-items: center; justify-content: center; gap: 8px; font: 12px/1 var(--mono); color: var(--muted); }
+  .pulse {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 65%, transparent);
+    animation: livepulse 1.8s ease-out infinite;
   }
-  .theme button[aria-pressed="true"] {
-    background: var(--midground); color: var(--on-accent); border-color: var(--midground);
+  @keyframes livepulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 65%, transparent); }
+    70% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--ok) 0%, transparent); }
+    100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 0%, transparent); }
   }
+  .btn.start { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, var(--border)); }
+  .btn.start:hover { border-color: var(--ok); }
+  .btn.stop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
+  .btn.stop:hover { border-color: var(--danger); }
   main { min-width: 0; min-height: 0; display: grid; grid-template-rows: auto 1fr; }
   .pagehead {
     display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
     padding: 16px 24px; border-bottom: 1px solid var(--border);
   }
+  .pagehead > .btn { flex: none; }
   .pagehead h1 {
     margin: 0; font-family: var(--display); font-weight: 400;
     font-size: 22px; letter-spacing: 0.06em; text-transform: uppercase;
@@ -118,27 +133,118 @@
   }
   .btn:hover { border-color: var(--midground); }
   .btn.primary { background: var(--midground); border-color: var(--midground); color: var(--on-accent); font-weight: 600; }
+  .btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
+  .btn.danger:hover { border-color: var(--danger); }
+  .btn.danger.fill { background: var(--danger); border-color: var(--danger); color: #fff; }
   .btn:disabled { opacity: .4; cursor: not-allowed; }
   .spaces { display: grid; grid-template-columns: 260px 1fr; min-height: 100%; }
   .list { border-right: 1px solid var(--border); }
   .row {
     width: calc(100% - 16px); margin: 4px 8px; text-align: left; background: transparent;
-    border: 0; border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 2px;
+    border: 0; border-radius: var(--radius); padding: 10px 12px; display: flex; align-items: center;
   }
   .row:hover, .row[aria-selected="true"] { background: var(--card); }
-  .row .n { font-weight: 500; }
+  .row .n { display: flex; align-items: center; gap: 10px; font-weight: 500; }
   .row .m { color: var(--muted); font-size: 12px; display: flex; gap: 8px; }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted);
+  }
+  .dot.running {
+    background: var(--ok);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 65%, transparent);
+    animation: livepulse 1.8s ease-out infinite;
+  }
+  .dot.stopped { background: var(--danger); }
   .st { font: 12px/1 var(--mono); }
   .st.running, .st.connected { color: var(--ok); }
-  .st.unclaimed, .st.waiting { color: var(--warn); }
+  .st.unclaimed, .st.waiting, .st.connecting { color: var(--warn); }
   .st.stopped, .st.provisioning, .st.disconnected { color: var(--muted); }
-  .inspect { padding: 24px 28px 48px; max-width: 760px; }
-  .inspect h2 {
-    margin: 0 0 2px; font-family: var(--display); font-weight: 400;
+  .inspect { padding: 24px 28px 48px; }
+  .inspect-h { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 2px; }
+  .inspect-h h2 {
+    margin: 0; font-family: var(--display); font-weight: 400;
     font-size: 26px; letter-spacing: 0.04em;
   }
+  .actions .pack .tag { text-transform: none; letter-spacing: 0.04em; white-space: nowrap; }
   .slug { font: 12px/1.5 var(--mono); color: var(--muted); }
-  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 24px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 18px 0 16px; align-items: center; }
+  .actions .pack {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding-right: 12px; border-right: 1px solid var(--border);
+  }
+  .actions .pack:last-child { padding-right: 0; border-right: 0; }
+  .rep {
+    display: inline-flex; align-items: center; gap: 2px;
+    font: 12px/1 var(--mono); color: var(--muted);
+  }
+  .rep span { min-width: 1.25em; text-align: center; color: var(--foreground); }
+  .worker-fields { grid-template-columns: 1fr 1fr; }
+  .worker-fields .wide { grid-column: 1 / -1; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 200px));
+    gap: 16px 28px; margin: 0 0 8px; justify-content: start;
+  }
+  .stat-group { display: grid; gap: 8px; align-content: start; }
+  .stat-group h4 {
+    margin: 0; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); font-weight: 600;
+  }
+  .stat { display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; align-items: baseline; }
+  .stat dt { color: var(--muted); font-size: 12px; }
+  .stat dd { margin: 0; font: 12px/1.4 var(--mono); word-break: break-all; }
+  @media (max-width: 900px) { .stats { grid-template-columns: 1fr 1fr; } }
+  .usage { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; max-width: 640px; margin: 20px 0 4px; }
+  .usage-card { display: grid; gap: 6px; min-width: 0; }
+  .usage-card .top { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .usage-card .top b { font-weight: 600; }
+  .usage-card .top span { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+  .spark {
+    width: 100%; height: 40px; display: block; cursor: crosshair;
+    color: var(--midground);
+  }
+  .bar { height: 4px; background: var(--input); border-radius: 2px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--midground); }
+  .bar.warn > i { background: var(--warn); }
+  .bar.hot > i { background: var(--danger); }
+  .size-row { display: inline-flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 16px; }
+  .size-row .cur { font-size: 13px; white-space: nowrap; }
+  .size-row .cur b { text-transform: capitalize; }
+  .sizes {
+    display: grid; grid-template-columns: 5.5rem repeat(3, 4.5rem);
+    gap: 6px 8px; align-items: center;
+    width: max-content; max-width: 100%; margin: 0;
+  }
+  .sizes-lab {
+    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); font-weight: 600;
+  }
+  .sizes .size-id { font: 12px/1 var(--mono); text-transform: capitalize; color: var(--foreground); }
+  .sizes .size-id.cap { text-transform: none; font-weight: 600; letter-spacing: 0.02em; }
+  .sizes input {
+    width: 4.5rem; min-height: 28px; padding: 4px 6px; font-size: 13px;
+    background: var(--input); border: 1px solid var(--border); border-radius: var(--radius);
+  }
+  .sizes-rule { grid-column: 1 / -1; height: 1px; background: var(--border); }
+  .audit-h {
+    margin: 0 0 8px; font-family: var(--display); font-weight: 400;
+    letter-spacing: 0.06em; text-transform: uppercase; font-size: 16px;
+  }
+  .reqs { margin: 0 0 28px; }
+  .audit-table { width: 100%; }
+  .audit-table td:last-child, .reqs td:last-child { white-space: nowrap; width: 1%; }
+  .procs { margin: 18px 0 8px; max-width: 720px; }
+  .procs h4 {
+    margin: 0 0 8px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--muted); font-weight: 600;
+  }
+  table .pack { display: flex; gap: 6px; align-items: center; }
+  .procs table { width: 100%; }
+  .procs th, .procs td { padding: 8px 6px; font-size: 12px; }
+  #chart-tip {
+    position: fixed; z-index: 6; display: none; pointer-events: none;
+    background: var(--card); color: var(--foreground); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 4px 8px; font: 12px/1.3 var(--mono);
+  }
   dl { display: grid; grid-template-columns: 128px 1fr; gap: 10px 16px; margin: 0; }
   dt { color: var(--muted); font-size: 13px; }
   dd { margin: 0; font: 13px/1.5 var(--mono); word-break: break-all; }
@@ -151,16 +257,51 @@
     margin: 0; font-family: var(--display); font-weight: 400;
     font-size: 16px; letter-spacing: 0.06em; text-transform: uppercase;
   }
-  .panel .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .panel ol { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
-  @media (max-width: 720px) { .panel .cols { grid-template-columns: 1fr; } }
+  .panel .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  .connect-col { display: grid; gap: 8px; }
+  .connect-col .flow-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .connect-col .flow-head svg { width: 18px; height: 18px; }
+  .connect-col ol { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .connect-col li { margin: 0 0 10px; }
+  .arrow {
+    width: 8px; height: 8px; margin: 2px auto 8px;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: rotate(45deg);
+  }
+  .shot {
+    margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+    background: var(--chrome); font-size: 11px; max-width: 240px;
+  }
+  .shot-bar {
+    padding: 5px 8px; border-bottom: 1px solid var(--border);
+    color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; font-size: 10px;
+  }
+  .shot-body { padding: 6px 8px; display: grid; gap: 4px; }
+  .shot-row { padding: 4px 6px; border-radius: 4px; color: var(--muted); }
+  .shot-row.on { background: var(--card); color: var(--foreground); }
+  .shot-field {
+    display: grid; grid-template-columns: 40px 1fr; gap: 6px; align-items: center;
+    padding: 4px 6px; background: var(--input); border-radius: 4px; font-family: var(--mono); font-size: 10px;
+  }
+  .shot-field span { color: var(--muted); font-family: var(--sans); }
+  .shot-btn {
+    justify-self: start; background: var(--midground); color: var(--on-accent);
+    border-radius: 4px; padding: 3px 8px; font-weight: 600; font-size: 11px;
+  }
+  .shot.phone { max-width: 180px; border-radius: 14px; }
+  @media (max-width: 720px) {
+    .panel .cols { grid-template-columns: 1fr; }
+  }
   .wrap { padding: 24px 28px 48px; max-width: 1100px; }
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: 12px 8px; border-bottom: 1px solid var(--border); vertical-align: top; font-size: 13px; }
   th { color: var(--muted); font-weight: 500; }
   td.mono, .mono { font-family: var(--mono); font-size: 12px; }
-  .filters { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
-  .filters button[aria-pressed="true"] { background: var(--card); color: var(--midground); border-color: var(--border); }
+  .audit-foot { display: flex; margin: 8px 0 28px; }
+  .audit-foot select {
+    min-height: 32px; padding: 4px 8px;
+    background: var(--input); border: 1px solid var(--border); border-radius: var(--radius);
+  }
   .empty { color: var(--muted); padding: 24px 12px; }
   .toast {
     position: fixed; bottom: 16px; left: 248px; background: var(--card); color: var(--foreground);
@@ -180,6 +321,7 @@
   .prov-row:hover { border-color: var(--midground); }
   .prov-row .t { font-weight: 600; }
   .prov-row .p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+  .prov-row .pack { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
   .tag {
     display: inline-flex; align-items: center; gap: 4px;
     font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
@@ -197,29 +339,49 @@
     border: 1px solid var(--border); border-radius: var(--radius); padding: 22px;
     display: grid; gap: 12px;
   }
+  .sheet.wide { width: min(920px, 100%); max-height: 86vh; overflow: auto; }
   .sheet h2 {
     margin: 0; font-family: var(--display); font-weight: 400;
     font-size: 20px; letter-spacing: 0.06em; text-transform: uppercase;
   }
+  .sheet .note { margin: 0; }
+  .sheet .warn { margin: 0; color: var(--danger); font-size: 13px; font-weight: 600; }
   .code {
     font: 22px/1.2 var(--mono); letter-spacing: 0.12em;
     padding: 12px; text-align: center; background: var(--card); border: 1px dashed var(--border);
     border-radius: var(--radius);
   }
   .fields { display: grid; gap: 12px; }
+  .space-pick {
+    display: flex; align-items: center; gap: 10px;
+    max-width: 320px; margin: 0 0 16px;
+  }
+  .space-pick svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+  .space-pick select {
+    flex: 1; min-width: 0; min-height: 36px; padding: 8px 10px;
+    background: var(--input); border: 1px solid var(--border); border-radius: var(--radius);
+  }
   .field { display: grid; gap: 4px; }
   .field label { font-size: 12px; color: var(--muted); letter-spacing: 0.04em; }
   .field select, .field input, .field textarea {
     background: var(--input); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 8px 10px; min-height: 36px;
+    padding: 8px 10px; min-height: 36px; min-width: 0; width: 100%;
   }
   .field textarea { min-height: 180px; font: 12px/1.45 var(--mono); resize: vertical; }
-  details.adv { margin-top: 8px; }
+  details.adv { margin-top: 16px; }
+  details.adv .adv-body { margin-top: 12px; display: grid; gap: 12px; }
   details.adv > summary {
     cursor: pointer; font-family: var(--display); letter-spacing: 0.06em;
     text-transform: uppercase; font-size: 16px; list-style: none;
+    display: flex; align-items: center; gap: 10px;
   }
   details.adv > summary::-webkit-details-marker { display: none; }
+  details.adv > summary::before {
+    content: ""; width: 7px; height: 7px; flex: none;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+    transform: rotate(-45deg); transition: transform .15s;
+  }
+  details.adv[open] > summary::before { transform: rotate(45deg); }
   @media (max-width: 860px) {
     .app { grid-template-columns: 1fr; }
     aside { display: none; }
@@ -231,8 +393,21 @@
 <body>
 <div class="app">
   <aside>
-    <div class="brand">BOLSTER<small>director</small></div>
+    <div class="brand" aria-label="Bolster director">
+      <svg class="mark" viewBox="0 0 224 56" role="img">
+        <title>Bolster</title>
+        <path class="steel" d="M6 28 L70 15.5 L70 40.5 Z"/>
+        <path class="edge" d="M18 28 H62"/>
+        <rect class="steel" x="68" y="13" width="16" height="30" rx="2"/>
+        <circle class="rivet" cx="76" cy="22" r="2.2"/>
+        <circle class="rivet" cx="76" cy="34" r="2.2"/>
+        <path class="edge" d="M84 18 h6 v20 h-6"/>
+        <text class="name" x="96" y="32">BOLSTER</text>
+        <text class="sub" x="96" y="46">DIRECTOR</text>
+      </svg>
+    </div>
     <nav>
+      <div class="nav-group">
       <div class="sec">YOU</div>
       <button type="button" data-tab="spaces" aria-current="page">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>
@@ -242,6 +417,8 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M4 8h16M4 16h16"/></svg>
         Models
       </button>
+      </div>
+      <div class="nav-group">
       <div class="sec">ADMIN</div>
       <button type="button" data-tab="audit">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
@@ -251,8 +428,11 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
         Fleet
       </button>
+      </div>
     </nav>
-    <div class="strip" id="strip"></div>
+    <div class="strip">
+      <div class="plat" title="nprd-apps"><i class="pulse" aria-hidden="true"></i> live · nprd-apps</div>
+    </div>
   </aside>
   <main>
     <div class="pagehead" id="head"></div>
@@ -263,15 +443,24 @@
   </main>
 </div>
 <div class="toast" id="toast"></div>
+<div id="chart-tip"></div>
 <div class="modal" id="oauth" role="dialog" aria-modal="true" aria-labelledby="oauth-title"></div>
 <script>
 const PROVIDERS = [
-  { id: "nous", title: "Nous Portal", pitch: "One OAuth. Models and hosted tools on one bill.", featured: true, url: "https://portal.nousresearch.com/device", code: "NOUS-4K2P", model: "Hermes-4.3-36B", models: ["Hermes-4.3-36B", "Hermes-4-70B", "Grok 4.3", "Qwen3.7-Max"] },
-  { id: "xai-oauth", title: "xAI Grok", pitch: "Click the link. SuperGrok or X Premium+ — no API key.", url: "https://accounts.x.ai/device", code: "XAI-7M3Q", model: "grok-4.3", models: ["grok-4.3", "grok-4", "grok-3"] },
-  { id: "openai-codex", title: "ChatGPT or Codex", pitch: "Attach a ChatGPT / Codex subscription.", url: "https://auth.openai.com/device", code: "OAI-2N8R", model: "gpt-5.2", models: ["gpt-5.2", "gpt-5.1-codex"] },
-  { id: "minimax-oauth", title: "MiniMax", pitch: "Sign in with MiniMax. No key paste.", url: "https://api.minimax.io/device", code: "MMX-9C1T", model: "MiniMax-M2.7", models: ["MiniMax-M2.7", "MiniMax-M1"] },
-  { id: "qwen-oauth", title: "Qwen Code", pitch: "Attach a Qwen Code subscription.", url: "https://chat.qwen.ai/device", code: "QWN-5H6V", model: "qwen3.7-max", models: ["qwen3.7-max", "qwen3.6-35b"] },
+  { id: "nous", title: "Nous Portal", pitch: "One OAuth. Models and hosted tools on one bill.", featured: true, url: "https://portal.nousresearch.com/device", code: "NOUS-4K2P" },
+  { id: "xai-oauth", title: "xAI Grok", pitch: "Click the link. SuperGrok or X Premium+ — no API key.", url: "https://accounts.x.ai/device", code: "XAI-7M3Q" },
+  { id: "openai-codex", title: "ChatGPT or Codex", pitch: "Attach a ChatGPT / Codex subscription.", url: "https://auth.openai.com/device", code: "OAI-2N8R" },
+  { id: "minimax-oauth", title: "MiniMax", pitch: "Sign in with MiniMax. No key paste.", url: "https://api.minimax.io/device", code: "MMX-9C1T" },
+  { id: "qwen-oauth", title: "Qwen Code", pitch: "Attach a Qwen Code subscription.", url: "https://chat.qwen.ai/device", code: "QWN-5H6V" },
 ];
+/* Mock of GET /api/spaces/:name/models after the space has a live subscription. */
+const SUBSCRIPTION_CATALOG = {
+  nous: { source: "Nous Portal", default: "Hermes-4.3-36B", models: ["Hermes-4.3-36B", "Hermes-4-70B", "Grok 4.6", "Qwen3.7-Max"] },
+  "xai-oauth": { source: "SuperGrok", default: "grok-4.6", models: ["grok-4.6", "grok-4", "grok-3", "grok-3-fast"] },
+  "openai-codex": { source: "ChatGPT Plus", default: "gpt-5.2", models: ["gpt-5.2", "gpt-5.1-codex", "gpt-5.1"] },
+  "minimax-oauth": { source: "MiniMax", default: "MiniMax-M2.7", models: ["MiniMax-M2.7", "MiniMax-M1"] },
+  "qwen-oauth": { source: "Qwen Code", default: "qwen3.7-max", models: ["qwen3.7-max", "qwen3.6-35b"] },
+};
 function defaultCfg() {
   return {
     personality: "helpful",
@@ -308,7 +497,10 @@ function yamlFor(s) {
 function blankSpace(extra) {
   return Object.assign({
     phase: "running", owner: "", pvc: "empty", last: "now",
-    llm: { id: "", model: "", status: "disconnected" },
+    replicas: 1, cpu: "1", mem: "2Gi", image: "v1.0.4", created: "—",
+    size: "small", diskCap: "10Gi",
+    procs: [],
+    llm: { id: "", model: "", status: "disconnected", catalog: [], source: "", loading: false },
     cfg: defaultCfg(), yaml: "",
     note: "",
   }, extra);
@@ -318,7 +510,15 @@ let spaces = [
     name: "gateway", hash: "db121", slug: "hermes-db121", url: urlFor("db121"),
     owner: "lee", authentik: "hermes-db121", client: "hermes-db121-webapp",
     pvc: "8.2 GiB", last: "2 min ago",
-    llm: { id: "xai-oauth", model: "grok-4.3", status: "connected" },
+    replicas: 1, cpu: "2", mem: "4Gi", image: "v1.0.4", created: "Dec 16",
+    size: "medium", diskCap: "20Gi",
+    procs: [
+      { id: "gw", kind: "gateway", name: "hermes serve", cpu: "18%", mem: "410 MiB", age: "2d" },
+      { id: "main", kind: "agent", name: "session · grok-4.6", cpu: "42%", mem: "1.1 GiB", age: "18m" },
+      { id: "sub-1", kind: "subagent", name: "codex review", cpu: "9%", mem: "220 MiB", age: "4m" },
+      { id: "cron", kind: "cron", name: "weekly review", cpu: "0%", mem: "64 MiB", age: "idle" },
+    ],
+    llm: { id: "xai-oauth", model: "grok-4.6", status: "connected", catalog: SUBSCRIPTION_CATALOG["xai-oauth"].models, source: "SuperGrok", loading: false },
     note: "Your space. Ingress host is the hash only. Label Friday locally.",
   }),
   blankSpace({
@@ -327,9 +527,71 @@ let spaces = [
     phase: "unclaimed",
     authentik: "hermes-66e4f", client: "hermes-66e4f-webapp",
     last: "idle",
+    replicas: 1, cpu: "1", mem: "2Gi", image: "v1.0.4", created: "pool",
+    size: "small", diskCap: "10Gi",
     note: "Warm pool replica. Not assigned. Request space takes it.",
   }),
 ];
+const WORKER_CLASSES = [
+  { id: "inferge", title: "Inferge", job: "intake" },
+  { id: "hamon", title: "Hamon", job: "watch" },
+  { id: "tang", title: "Tang RSI", job: "board" },
+  { id: "custom", title: "Custom", job: "task" },
+];
+function blankWorker(extra) {
+  return Object.assign({
+    name: "", title: "", klass: "tang", job: "board",
+    phase: "stopped", replicas: 1, size: "small", cpu: "1", mem: "2Gi", disk: "10Gi",
+    image: "nousresearch/hermes-agent:v1.0.4",
+    persist: true, board: "https://tang.dataknife.net",
+    project: "dk-raas/dkai/tang", env: "RSI_ROLE=worker",
+    concurrency: 2, schedule: "", model: "grok-4.6", timeout: "30m",
+    last: "now", procs: [],
+  }, extra);
+}
+let workers = [
+  blankWorker({ name: "inferge-1", title: "Inferge intake", klass: "inferge", job: "intake", phase: "running", size: "medium", cpu: "2", mem: "4Gi", disk: "20Gi", last: "2 min ago", procs: [
+    { id: "w", kind: "worker", name: "hermes serve", cpu: "22%", mem: "380 MiB", age: "2d" },
+    { id: "job", kind: "agent", name: "intake · grok-4.6", cpu: "31%", mem: "900 MiB", age: "12m" },
+  ] }),
+  blankWorker({ name: "hamon-1", title: "Hamon watch", klass: "hamon", job: "watch", phase: "running", last: "8 min ago", procs: [
+    { id: "w", kind: "worker", name: "hermes serve", cpu: "11%", mem: "240 MiB", age: "1d" },
+    { id: "job", kind: "agent", name: "watch · grok-4.6", cpu: "8%", mem: "180 MiB", age: "8m" },
+  ] }),
+  blankWorker({ name: "tang-1", title: "Tang RSI", klass: "tang", job: "board", phase: "stopped", replicas: 0, last: "idle" }),
+];
+let selectedWorker = "inferge-1";
+let fleetSetOpen = false;
+const SIZE_ORDER = ["small", "medium", "large"];
+let templates = {
+  small: { cpu: "1", mem: "2Gi", disk: "10Gi" },
+  medium: { cpu: "2", mem: "4Gi", disk: "20Gi" },
+  large: { cpu: "4", mem: "8Gi", disk: "40Gi" },
+};
+let hardTop = { cpu: "8", mem: "16Gi", disk: "80Gi" };
+let sizeReqs = [
+  { id: "r1", kind: "space", name: "gateway", from: "medium", to: "large", by: "lee", status: "pending" },
+];
+function numOf(v) { return parseFloat(String(v).replace(/[^\d.]/g, "")) || 0; }
+function sizeFits(id) {
+  const t = templates[id];
+  if (!t) return false;
+  return numOf(t.cpu) <= numOf(hardTop.cpu) && numOf(t.mem) <= numOf(hardTop.mem) && numOf(t.disk) <= numOf(hardTop.disk);
+}
+function applySize(obj, size) {
+  const t = templates[size];
+  if (!t) return false;
+  if (!sizeFits(size)) { toast(size + " over hard top"); return false; }
+  obj.size = size;
+  obj.cpu = t.cpu;
+  obj.mem = t.mem;
+  if ("diskCap" in obj) obj.diskCap = t.disk;
+  if ("disk" in obj) obj.disk = t.disk;
+  return true;
+}
+function pendingReq(kind, name) {
+  return sizeReqs.find(r => r.kind === kind && r.name === name && r.status === "pending");
+}
 spaces.forEach(s => { s.yaml = yamlFor(s); });
 function hydrate(s) {
   const x = blankSpace(s);
@@ -348,11 +610,45 @@ async function loadSpaces() {
 }
 let selected = "gateway";
 let auditFilter = "all";
+let auditTplOpen = false;
 let auditPick = "gateway";
 let oauthTimer = 0;
 let signedIn = true;
 const me = "lee";
+let themePref = localStorage.getItem("director-theme-pref") || "auto";
 function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+const ic = {
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>',
+  play: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M8 5v14l12-7z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>',
+  web: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><circle cx="6.5" cy="7" r="0.7" fill="currentColor" stroke="none"/></svg>',
+  desk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="12" rx="1.5"/><path d="M8 21h8M12 15v6"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V5h6v2M8 7l1 12h6l1-12"/></svg>',
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="2" width="8" height="20" rx="2"/><path d="M11 18h2"/></svg>',
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  out: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 7V5H5v14h5v-2"/><path d="M10 12h10M16 8l4 4-4 4"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M3 12h2M19 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M16 4.5A8 8 0 1 0 20 15 6.5 6.5 0 0 1 16 4.5z"/></svg>',
+  auto: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path fill="currentColor" stroke="none" d="M12 4a8 8 0 0 0 0 16z"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/></svg>',
+  up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12l5 5 9-9"/></svg>',
+  space: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>',
+  minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>',
+};
+function displayName(s) {
+  return "Hermes - " + (s.hash || s.name);
+}
+function phaseDot(phase) {
+  const p = ["running", "stopped", "unclaimed", "provisioning"].includes(phase) ? phase : "stopped";
+  return `<i class="dot ${p}" title="${esc(p)}" aria-label="${esc(p)}"></i>`;
+}
 function mine() { return spaces.filter(s => s.owner === me); }
 function provider(id) { return PROVIDERS.find(p => p.id === id); }
 function llmLabel(s) {
@@ -363,6 +659,19 @@ function llmLabel(s) {
 function toast(msg) {
   const el = $("toast"); el.textContent = msg; el.style.display = "block";
   clearTimeout(toast._t); toast._t = setTimeout(() => { el.style.display = "none"; }, 2200);
+}
+function themeIcon() {
+  return themePref === "dark" ? ic.moon : themePref === "light" ? ic.sun : ic.auto;
+}
+function themeLabel() {
+  return themePref === "auto" ? "Theme auto" : "Theme " + themePref;
+}
+function headStatus() {
+  const themeBtn = `<button type="button" class="btn icon" data-theme-cycle="1" aria-label="${themeLabel()}">${themeIcon()}</button>`;
+  const who = signedIn
+    ? `<div class="who"><b>${me}</b><button type="button" class="btn danger icon" data-logout="1" aria-label="Log out">${ic.out}</button>${themeBtn}</div>`
+    : `<div class="who"><button type="button" class="btn primary" data-signin="1">Sign in</button>${themeBtn}</div>`;
+  return who;
 }
 function logout() {
   signedIn = false;
@@ -375,26 +684,21 @@ function signin() {
   toast("signed in · " + me);
   showTab("spaces");
 }
-function renderStrip() {
-  const mode = document.documentElement.dataset.theme || "light";
-  $("strip").innerHTML = `
-    <div><span class="live">live</span> · nprd-apps</div>
-    ${signedIn ? `<div>signed in <b>${me}</b> · admin</div>
-      <button type="button" class="btn" data-logout="1" style="width:100%;justify-content:center">Log out</button>`
-      : `<div>not signed in</div>
-      <button type="button" class="btn primary" data-signin="1" style="width:100%;justify-content:center">Sign in</button>`}
-    <div class="theme" role="group" aria-label="Theme">
-      <button type="button" data-theme-set="light" aria-pressed="${mode === "light"}">Light</button>
-      <button type="button" data-theme-set="dark" aria-pressed="${mode === "dark"}">Dark</button>
-    </div>`;
+function resolvedTheme() {
+  if (themePref === "light" || themePref === "dark") return themePref;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+function cycleTheme() {
+  const order = ["auto", "light", "dark"];
+  const i = Math.max(0, order.indexOf(themePref));
+  setTheme(order[(i + 1) % 3], true);
 }
 function setTheme(mode, announce) {
-  document.documentElement.dataset.theme = mode;
-  localStorage.setItem("director-theme", mode);
-  document.querySelectorAll("[data-theme-set]").forEach(b => {
-    b.setAttribute("aria-pressed", b.dataset.themeSet === mode ? "true" : "false");
-  });
-  if (announce) toast(mode === "dark" ? "dark blue" : "light blue");
+  themePref = mode;
+  localStorage.setItem("director-theme-pref", mode);
+  document.documentElement.dataset.theme = resolvedTheme();
+  if ($("head")) heads();
+  if (announce) toast(mode === "auto" ? "auto · " + resolvedTheme() : mode + " blue");
 }
 function showTab(id) {
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === id));
@@ -407,6 +711,99 @@ function showTab(id) {
 function copy(text) {
   navigator.clipboard.writeText(text).then(() => toast("copied")).catch(() => toast(text));
 }
+function confirmStop(kind, name) {
+  const label = kind === "worker" ? "Worker" : "Space";
+  const who = esc(kind === "worker"
+    ? ((workers.find(x => x.name === name) || {}).title || name)
+    : displayName(spaces.find(x => x.name === name) || { name }));
+  const warn = kind === "worker"
+    ? `You will lose the live work on ${who}.`
+    : `You will lose the live session on ${who}.`;
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet">
+      <h2 id="oauth-title">Stop ${label}</h2>
+      <p class="note">${warn}</p>
+      <div class="pack">
+        <button type="button" class="btn stop icon" data-stop-confirm="${esc(name)}" data-kind="${esc(kind)}" aria-label="Stop ${label}">${ic.stop}</button>
+        <button type="button" class="btn icon" data-oauth-close="1" aria-label="Cancel">${ic.x}</button>
+      </div>
+    </div>`;
+}
+function confirmDelete(kind, name) {
+  const label = kind === "worker" ? "Worker" : "Space";
+  const who = esc(kind === "worker"
+    ? ((workers.find(x => x.name === name) || {}).title || name)
+    : displayName(spaces.find(x => x.name === name) || { name }));
+  const warn = kind === "worker"
+    ? `You will lose ${who} and its disk.`
+    : `You will lose your data on ${who}.`;
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet">
+      <h2 id="oauth-title">Delete ${label}</h2>
+      <p class="note">${warn}</p>
+      <p class="warn">This cannot be undone.</p>
+      <div class="pack">
+        <button type="button" class="btn danger icon" data-delete-confirm="${esc(name)}" data-kind="${esc(kind)}" aria-label="Delete ${label}">${ic.trash}</button>
+        <button type="button" class="btn icon" data-oauth-close="1" aria-label="Cancel">${ic.x}</button>
+      </div>
+    </div>`;
+}
+function confirmSizeReq(name) {
+  const s = spaces.find(x => x.name === name);
+  if (!s) return;
+  const idx = SIZE_ORDER.indexOf(s.size);
+  if (idx < 0) { toast("unknown size"); return; }
+  const next = SIZE_ORDER.filter((id, i) => i > idx && sizeFits(id));
+  if (!next.length) { toast("at max size"); return; }
+  const t0 = templates[s.size] || {};
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet">
+      <h2 id="oauth-title">Request increase</h2>
+      <p class="note" style="margin:0">Now <b style="text-transform:capitalize">${esc(s.size)}</b> · ${esc(t0.cpu)} / ${esc(t0.mem)} / ${esc(t0.disk)}. Admin approves.</p>
+      <div class="field">
+        <label>Increase to</label>
+        <select data-size-pick>
+          ${next.map(id => {
+            const t = templates[id];
+            return `<option value="${esc(id)}">${esc(id)} · ${esc(t.cpu)} / ${esc(t.mem)} / ${esc(t.disk)}</option>`;
+          }).join("")}
+        </select>
+      </div>
+      <div class="actions" style="margin:0">
+        <button type="button" class="btn primary" data-size-req-ok="${esc(s.name)}">Request</button>
+        <button type="button" class="btn" data-oauth-close="1">Cancel</button>
+      </div>
+    </div>`;
+}
+function showAuditDetail(name) {
+  const s = spaces.find(x => x.name === name);
+  if (!s) return;
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet wide">
+      <div class="actions" style="margin:0 0 8px">
+        <button type="button" class="btn" data-oauth-close="1">Close</button>
+      </div>
+      ${inspect(s, true)}
+    </div>`;
+}
+function deleteSpace(name) {
+  const s = spaces.find(x => x.name === name);
+  if (!s || s.owner !== me) return;
+  closeOauth();
+  spaces = spaces.filter(x => x.name !== name);
+  if (selected === name) selected = (mine()[0] || spaces[0] || {}).name || "";
+  if (auditPick === name) auditPick = selected;
+  toast(name + " deleted");
+  render();
+}
 function toggle(name) {
   const s = spaces.find(x => x.name === name);
   if (!s || !s.owner) return;
@@ -415,6 +812,13 @@ function toggle(name) {
     .then(data => { if (Array.isArray(data)) spaces = data.map(hydrate); toast(name + " updated"); render(); })
     .catch(() => {
       s.phase = s.phase === "running" ? "stopped" : "running";
+      s.replicas = s.phase === "running" ? Math.max(1, s.replicas || 1) : 0;
+      s.last = "just now";
+      if (s.phase === "stopped") s.procs = [];
+      else if (!s.procs || !s.procs.length) s.procs = [
+        { id: "gw", kind: "gateway", name: "hermes serve", cpu: "4%", mem: "180 MiB", age: "now" },
+        { id: "main", kind: "agent", name: "session", cpu: "2%", mem: "90 MiB", age: "now" },
+      ];
       toast(s.name + " " + s.phase); render();
     });
 }
@@ -484,7 +888,7 @@ function attach(spaceName, providerId) {
   el.innerHTML = `
     <div class="sheet">
       <h2 id="oauth-title">Attach ${p.title}</h2>
-      <p class="note" style="margin:0">Same as Hermes Desktop. Open the link, approve the code. Tokens land on this space’s PVC — no API key.</p>
+      <p class="note" style="margin:0">Same as Desktop: this space’s Hermes starts the provider OAuth. Nous is a device code. xAI / ChatGPT are browser OAuth on the gateway (open Hermes Web if the code path is not offered).</p>
       <div class="code">${p.code}</div>
       <div class="actions" style="margin:0">
         <button type="button" class="btn primary" data-open="${p.url}">Verification page</button>
@@ -495,14 +899,24 @@ function attach(spaceName, providerId) {
     </div>`;
   window.open(p.url, "_blank", "noopener");
   oauthTimer = setTimeout(() => {
-    s.llm = { id: p.id, model: p.model, status: "connected" };
+    s.llm = { id: p.id, model: "", status: "connected", catalog: [], source: "", loading: true };
     s.yaml = yamlFor(s);
     s.last = "just now";
     const w = $("oauth-wait");
-    if (w) w.innerHTML = '<span class="st connected">connected</span> · default ' + p.model;
-    toast(p.title + " attached · default " + p.model);
-    setTimeout(() => { closeOauth(); render(); }, 900);
-  }, 1600);
+    if (w) w.innerHTML = '<span class="st connected">connected</span> · loading catalog from subscription…';
+    toast(p.title + " attached · fetching models");
+    setTimeout(() => {
+      const cat = SUBSCRIPTION_CATALOG[p.id];
+      s.llm.loading = false;
+      s.llm.catalog = cat ? cat.models.slice() : [];
+      s.llm.source = cat ? cat.source : p.title;
+      s.llm.model = cat ? cat.default : "";
+      s.yaml = yamlFor(s);
+      closeOauth();
+      render();
+      toast("catalog from " + s.llm.source + " · " + s.llm.catalog.length + " models");
+    }, 700);
+  }, 1400);
 }
 function setDefault(spaceName, model) {
   const s = spaces.find(x => x.name === spaceName);
@@ -533,43 +947,49 @@ function saveCfg(spaceName, form) {
 }
 function heads() {
   if (!signedIn) {
-    $("head").innerHTML = `<h1>SIGN IN</h1><p>Authentik SSO. Spaces bind owner from this session.</p>`;
+    $("head").innerHTML = `<h1>SIGN IN</h1><p>Authentik SSO. Spaces bind owner from this session.</p><div class="head-end">${headStatus()}</div>`;
     return;
   }
   const on = document.querySelector(".pane.on");
   const tab = on ? on.id : "spaces";
   const titles = {
-    spaces: ["SPACES", "Your Hermes instances. Request assigns you immediately."],
-    models: ["MODELS", "Attach a subscription, then pick the default model for this space."],
-    audit: ["AUDIT", "Every instance on the cluster. Warm pool included."],
-    fleet: ["FLEET", "GitOps quota. Identity from Authentik, not git."],
+    spaces: ["SPACES", "You set direction. Hermes grows with the work — on infrastructure you own."],
+    models: ["MODELS", "Pick a space, attach a subscription, set it as default."],
+    audit: ["AUDIT", "Admin: hard top, size templates, approve increases."],
+    fleet: ["FLEET", "Admin: template or direct CPU/mem/disk under the hard top."],
   };
   const [h, p] = titles[tab];
-  $("head").innerHTML = `<h1>${h}</h1><p>${p}</p>` +
-    (tab === "spaces" ? `<button type="button" class="btn primary" data-request="1">Request space</button>` : "");
+  const plus = tab === "spaces"
+    ? `<button type="button" class="btn primary icon" data-request="1" aria-label="Request space">${ic.plus}</button>`
+    : tab === "fleet"
+      ? `<button type="button" class="btn primary icon" data-spin="1" aria-label="Spin worker">${ic.plus}</button>`
+      : "";
+  $("head").innerHTML = `${plus}<h1>${h}</h1><p>${p}</p><div class="head-end">${headStatus()}</div>`;
 }
 function modelSelect(s) {
   const p = provider(s.llm && s.llm.id);
-  if (!p) {
-    return `<p class="note" style="margin:0">Attach a subscription first. The default-model list is that provider’s catalog only.</p>`;
-  }
+  if (!p) return `<div class="field"><label>Default model</label><p class="note" style="margin:0">No subscription. Attach one on Models.</p></div>`;
+  if (s.llm.loading) return `<div class="field"><label>Default model</label><p class="note" style="margin:0">Loading models…</p></div>`;
+  const models = s.llm.catalog || [];
+  if (!models.length) return `<div class="field"><label>Default model</label><p class="note" style="margin:0">Subscription returned no models.</p></div>`;
   return `
     <div class="field">
-      <label for="def-${s.name}">Default model · ${p.title}</label>
+      <label for="def-${s.name}">Default model</label>
       <select id="def-${s.name}" data-default-space="${s.name}">
-        ${p.models.map(m => `<option ${m === s.llm.model ? "selected" : ""}>${m}</option>`).join("")}
+        ${models.map(m => `<option ${m === s.llm.model ? "selected" : ""}>${m}</option>`).join("")}
       </select>
-    </div>
-    <p class="note" style="margin:0">Only ${p.title} models. Switch the subscription to see another catalog.</p>`;
+    </div>`;
 }
 function advanced(s) {
   const c = s.cfg;
   return `
-    <details class="adv panel">
+    <details class="adv">
       <summary>Advanced</summary>
+      <div class="adv-body">
       <p class="note" style="margin:0">Common Desktop settings for this instance. Raw YAML is ~/.hermes/config.yaml on the PVC.</p>
       <form data-cfg="${s.name}">
         <div class="fields">
+          ${modelSelect(s)}
           <div class="field">
             <label>Personality</label>
             <select name="personality">
@@ -612,66 +1032,206 @@ function advanced(s) {
           <button type="submit" class="btn primary">Save config</button>
         </div>
       </form>
+      </div>
     </details>`;
 }
-function inspect(s) {
+function connectPanel(s) {
+  const host = s.url.replace("https://", "");
+  return `
+    <details class="adv">
+      <summary>Connect</summary>
+    <div class="adv-body">
+      <div class="cols">
+        <div class="connect-col">
+          <div class="flow-head">${ic.desk} Desktop</div>
+          <ol>
+            <li>
+              <a href="https://hermesagent.com/desktop" target="_blank" rel="noopener">Get Desktop</a>
+            </li>
+            <li>
+              Settings → Machines
+              <div class="shot">
+                <div class="shot-bar">Settings</div>
+                <div class="shot-body"><div class="shot-row on">Machines</div><div class="shot-row">General</div></div>
+              </div>
+            </li>
+            <li>
+              Add connection → Remote machine
+              <div class="arrow"></div>
+              <div class="shot">
+                <div class="shot-body"><div class="shot-row on">+ Add connection</div><div class="shot-row">Remote machine</div></div>
+              </div>
+            </li>
+            <li>
+              Paste the machine URL, then Sign in. Label Friday locally — not in Authentik
+              <div class="arrow"></div>
+              <div class="shot">
+                <div class="shot-body">
+                  <div class="shot-field"><span>URL</span> ${host}</div>
+                  <div class="shot-btn">Sign in</div>
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+        <div class="connect-col">
+          <div class="flow-head">${ic.phone} Mobile</div>
+          <ol>
+            <li>
+              <a href="https://hermesagent.com/mobile" target="_blank" rel="noopener">Get Mobile</a>
+            </li>
+            <li>
+              Self-Hosted Server
+              <div class="shot phone">
+                <div class="shot-bar">Connect</div>
+                <div class="shot-body"><div class="shot-row">Hermes Cloud</div><div class="shot-row on">Self-Hosted Server</div></div>
+              </div>
+            </li>
+            <li>
+              Direct
+              <div class="arrow"></div>
+              <div class="shot phone">
+                <div class="shot-body"><div class="shot-row on">Direct</div></div>
+              </div>
+            </li>
+            <li>
+              Paste the machine URL, then Connect
+              <div class="arrow"></div>
+              <div class="shot phone">
+                <div class="shot-body">
+                  <div class="shot-field"><span>URL</span> ${host}</div>
+                  <div class="shot-btn">Connect</div>
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </div>
+    </details>`;
+}
+function statsGroup(title, rows) {
+  return `<div class="stat-group"><h4>${title}</h4>${rows.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</div>`;
+}
+function series(seed, n, base, amp) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(Math.max(2, Math.round(base + Math.sin(i / 2.4 + seed) * amp + (i % 5) * 1.4)));
+  return out;
+}
+function spark(values) {
+  const w = 160, h = 36, max = Math.max(...values, 1);
+  const pts = values.map((v, i) => (i / (values.length - 1) * w).toFixed(1) + "," + (h - v / max * (h - 2)).toFixed(1)).join(" ");
+  const fill = "0," + h + " " + pts + " " + w + "," + h;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark='${JSON.stringify(values)}'><polygon points="${fill}" fill="currentColor" opacity=".18"/><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+}
+function usageCard(label, now, cap, pct, values, unit) {
+  const cls = pct >= 90 ? "hot" : pct >= 75 ? "warn" : "";
+  return `<div class="usage-card">
+    <div class="top"><b>${label}</b><span>${now} / ${cap}</span></div>
+    ${spark(values).replace("<svg", `<svg data-unit="${unit}" data-label="${label}"`)}
+    <div class="bar ${cls}"><i style="width:${Math.min(100, pct)}%"></i></div>
+  </div>`;
+}
+function sizeReqBtn(s) {
+  const pending = pendingReq("space", s.name);
+  const idx = SIZE_ORDER.indexOf(s.size);
+  const next = SIZE_ORDER.filter((id, i) => i > idx && sizeFits(id));
+  if (!next.length) return "";
+  return `<button type="button" class="btn icon" data-size-req="${s.name}" ${pending ? "disabled" : ""} aria-label="Request increase">${ic.up}</button>`;
+}
+function sizeControls(s, admin) {
+  const t = templates[s.size] || templates.small;
+  if (admin) {
+    return `<form data-admin-size="${s.name}" class="size-row">
+      <span class="cur">Size <b>${s.size}</b> · ${t.cpu} / ${t.mem} / ${t.disk}</span>
+      <select name="size">${SIZE_ORDER.map(id => `<option ${id===s.size?"selected":""} ${sizeFits(id)?"":"disabled"}>${id}</option>`).join("")}</select>
+      <button type="submit" class="btn primary icon" aria-label="Set size">${ic.check}</button>
+    </form>`;
+  }
+  return `<div class="size-row">
+    <span class="cur">Size <b>${s.size}</b> · ${t.cpu} / ${t.mem} / ${t.disk}</span>
+  </div>`;
+}
+function usageGraphs(obj) {
+  const t = templates[obj.size] || templates.small;
+  const stopped = obj.phase === "stopped" || obj.phase === "unclaimed";
+  const cpu = stopped ? series(0, 24, 2, 1) : series(1.2, 24, 38, 18);
+  const mem = stopped ? series(0, 24, 4, 1) : series(2.1, 24, 52, 12);
+  const disk = stopped ? series(0, 24, 8, 1) : series(0.4, 24, 41, 4);
+  const net = stopped ? series(0, 24, 1, 1) : series(3.3, 24, 22, 14);
+  const diskNow = obj.pvc || (stopped ? "0" : obj.disk) || "0";
+  return `<div class="usage">
+    ${usageCard("CPU", stopped ? "0.04" : "1.2", t.cpu + " cores", stopped ? 2 : 61, cpu, "%")}
+    ${usageCard("Memory", stopped ? "80 MiB" : "2.7 GiB", t.mem, stopped ? 4 : 68, mem, "GiB")}
+    ${usageCard("Disk", stopped ? "0" : diskNow, t.disk, stopped ? 0 : 41, disk, "GiB")}
+    ${usageCard("Network", stopped ? "0" : "12 Mbps", "1 Gbps", stopped ? 1 : 28, net, "Mbps")}
+  </div>`;
+}
+function procTable(owner, procs) {
+  return `
+    <details class="adv">
+      <summary>Processes</summary>
+      <div class="adv-body">
+        ${procs.length ? `<table>
+          <thead><tr><th>Kind</th><th>Name</th><th>CPU</th><th>Mem</th><th>Age</th><th></th></tr></thead>
+          <tbody>
+            ${procs.map(p => `<tr>
+              <td class="mono">${p.kind}</td>
+              <td>${p.name}</td>
+              <td class="mono">${p.cpu}</td>
+              <td class="mono">${p.mem}</td>
+              <td class="mono">${p.age}</td>
+              <td>${p.kind === "gateway" || p.kind === "worker" ? "" : `<button type="button" class="btn icon" data-kill="${p.id}" data-owner="${owner}" aria-label="Stop ${p.name}">${ic.x}</button>`}</td>
+            </tr>`).join("")}
+          </tbody>
+        </table>` : `<p class="note" style="margin:0">No processes while stopped.</p>`}
+      </div>
+    </details>`;
+}
+function usagePanel(s) {
+  return `${spaceStats(s)}${usageGraphs(s)}${procTable(s.name, s.procs || [])}`;
+}
+function spaceStats(s) {
+  return `<div class="stats">
+    ${statsGroup("Space", [
+      ["Status", `<span class="st ${s.phase}">${s.phase}</span>`],
+      ["Owner", s.owner || "—"],
+      ["Size", s.size],
+      ["TLS", "*.hermes.dataknife.net · DNS-01"],
+    ])}
+    ${statsGroup("Workload", [
+      ["Model", (s.llm && s.llm.model) || "—"],
+      ["Image", s.image],
+      ["Last", s.last],
+      ["Created", s.created],
+    ])}
+  </div>`;
+}
+function inspect(s, admin) {
   const mineIt = s.owner === me;
   const deep = "hermes://open/settings";
+  const stopped = s.phase === "stopped";
+  const pending = pendingReq("space", s.name);
   return `
-    <h2>${s.name}</h2>
-    <div class="slug">${s.slug} · ${hostFor(s.hash)}</div>
+    <div class="inspect-h">
+      <h2>${displayName(s)}</h2>
+    </div>
     <div class="actions">
-      <button type="button" class="btn" ${s.owner ? "" : "disabled"} data-toggle="${s.name}">${s.phase === "stopped" ? "Start" : "Stop"}</button>
-      <button type="button" class="btn primary icon" data-open="${s.url}" aria-label="Hermes Web"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18"/><circle cx="6.5" cy="7" r="0.7" fill="currentColor" stroke="none"/></svg></button>
-      <button type="button" class="btn primary icon" data-deeplink="${deep}" aria-label="Hermes Desktop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="12" rx="1.5"/><path d="M8 21h8M12 15v6"/></svg></button>
-    </div>
-    <dl>
-      <dt>URL</dt><dd>${s.url}</dd>
-      <dt>Ingress</dt><dd>${hostFor(s.hash)}</dd>
-      <dt>TLS</dt><dd>*.hermes.dataknife.net · operator Let's Encrypt DNS-01</dd>
-      <dt>Owner</dt><dd>${s.owner || "— unassigned (warm pool)"}</dd>
-      <dt>Default model</dt><dd>${llmLabel(s)}</dd>
-      <dt>Authentik</dt><dd>${s.authentik}</dd>
-      <dt>Client</dt><dd>${s.client}</dd>
-      <dt>PVC</dt><dd>${s.pvc}</dd>
-      <dt>Last</dt><dd>${s.last}</dd>
-    </dl>
-    ${mineIt ? `
-    <div class="panel">
-      <h3>LLM</h3>
-      ${modelSelect(s)}
-      <div class="actions" style="margin:0">
-        <button type="button" class="btn primary" data-tab="models">${s.llm.id ? "Change subscription" : "Attach subscription"}</button>
+      <div class="pack">
+        <button type="button" class="btn primary icon" data-open="${s.url}" aria-label="Hermes Web">${ic.web}</button>
+        <button type="button" class="btn primary icon" data-deeplink="${deep}" aria-label="Hermes Desktop">${ic.desk}</button>
+        <button type="button" class="btn icon" data-copy="${s.url}" aria-label="Copy machine URL">${ic.copy}</button>
+      </div>
+      <div class="pack">
+        <button type="button" class="btn icon ${stopped ? "start" : "stop"}" ${s.owner ? "" : "disabled"} data-${stopped ? "toggle" : "stop"}="${s.name}" data-kind="space" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
+        ${mineIt || admin ? `<button type="button" class="btn danger icon" data-delete="${s.name}" data-kind="space" aria-label="Delete">${ic.trash}</button>` : ""}
+        ${mineIt && !admin ? sizeReqBtn(s) : ""}
+        ${pending ? `<span class="tag">${pending.to} pending</span>` : ""}
       </div>
     </div>
-    <div class="panel">
-      <h3>Connect Desktop / Mobile</h3>
-      <p class="note" style="margin:0">Desktop uses <span class="mono">hermes://open/settings</span>. There is no add-machine deep link — paste the machine URL after the app opens. Mobile: paste the same URL.</p>
-      <div class="cols">
-        <div>
-          <strong>Desktop</strong>
-          <ol>
-            <li><a href="https://hermesagent.com/desktop" target="_blank" rel="noopener">Get Desktop</a></li>
-            <li>Hermes Desktop (deep link) or Settings → Machines → Add connection → Remote</li>
-            <li>Machine URL: ${s.url} (no port)</li>
-            <li>Sign in. Label Friday locally — not in Authentik</li>
-          </ol>
-        </div>
-        <div>
-          <strong>Mobile</strong>
-          <ol>
-            <li><a href="https://hermesagent.com/mobile" target="_blank" rel="noopener">Get Mobile</a></li>
-            <li>Connect to a Self-Hosted Server → Direct</li>
-            <li>Paste the same URL, no :9120</li>
-            <li>Connect, then sign in</li>
-          </ol>
-        </div>
-      </div>
-      <div class="actions" style="margin:4px 0 0">
-        <button type="button" class="btn" data-copy="${s.url}">Copy machine URL</button>
-      </div>
-    </div>
-    ${advanced(s)}` : `<p class="note">${s.note}</p>`}`;
+    ${admin ? sizeControls(s, true) : ""}
+    ${mineIt || admin ? usagePanel(s) : spaceStats(s)}
+    ${mineIt ? `${connectPanel(s)}${advanced(s)}` : `<p class="note">${s.note}</p>`}`;
 }
 function renderSpaces() {
   const list = mine();
@@ -682,8 +1242,7 @@ function renderSpaces() {
       <div class="list">
         ${list.map(x => `
           <button type="button" class="row" aria-selected="${s && x.name === s.name}" data-pick="${x.name}">
-            <div class="n">${x.name}</div>
-            <div class="m"><span class="st ${x.phase}">${x.phase}</span><span>${x.url.replace("https://","")}</span></div>
+            <div class="n">${phaseDot(x.phase)}${displayName(x)}</div>
           </button>`).join("") || '<div class="empty">No space yet. Request one.</div>'}
       </div>
       <div class="inspect">${s ? inspect(s) : '<p class="note">Request a space. You become owner from this sign-in. There is no separate claim step.</p>'}</div>
@@ -696,92 +1255,268 @@ function renderModels() {
   $("models").innerHTML = `
     <div class="wrap">
       ${s ? `
-      <p class="note" style="margin:0 0 16px">Attaching to <b>${s.name}</b> · ${s.slug}. Tokens stay on that PVC. After attach, pick the default model (POST /api/model/set).</p>
-      <div class="panel" style="margin:0 0 16px;max-width:640px">${modelSelect(s)}</div>
+      <div class="space-pick">
+        ${ic.space}
+        <select data-model-space aria-label="Space">
+          ${list.map(x => `<option value="${x.name}" ${x.name===s.name?"selected":""}>${displayName(x)}</option>`).join("")}
+        </select>
+      </div>
       <div class="prov">
         ${PROVIDERS.map(p => {
           const on = s.llm.id === p.id;
           return `
-          <button type="button" class="prov-row${p.featured ? " featured" : ""}" data-attach="${p.id}">
+          <div class="prov-row${p.featured ? " featured" : ""}">
             <span>
               <span class="t">${p.title}</span>
               ${p.featured ? ' <span class="tag">recommended</span>' : ""}
               ${on ? ' <span class="tag ok">default</span>' : ""}
               <div class="p">${p.pitch}</div>
             </span>
-            <span class="slug">${on ? s.llm.model : "click to attach"}</span>
-          </button>`;
+            <span class="pack">
+              ${on ? `<span class="slug">${s.llm.model}</span>` : `<button type="button" class="btn" data-attach="${p.id}">Attach</button>`}
+              <button type="button" class="btn primary" data-set-default="${p.id}" ${on ? "disabled" : ""}>Set as default</button>
+            </span>
+          </div>`;
         }).join("")}
       </div>` : '<p class="note">Request a space first. Then attach a subscription.</p>'}
     </div>`;
 }
+function saveSizes(form) {
+  const nextTop = { cpu: form.cpu.value, mem: form.mem.value, disk: form.disk.value };
+  const next = {};
+  for (const id of SIZE_ORDER) {
+    next[id] = { cpu: form[id + "-cpu"].value, mem: form[id + "-mem"].value, disk: form[id + "-disk"].value };
+  }
+  const bad = SIZE_ORDER.find(id => numOf(next[id].cpu) > numOf(nextTop.cpu) || numOf(next[id].mem) > numOf(nextTop.mem) || numOf(next[id].disk) > numOf(nextTop.disk));
+  if (bad) { toast(bad + " over limit"); return; }
+  hardTop = nextTop;
+  templates = next;
+  toast("sizes saved");
+}
 function renderAudit() {
+  const fold = $("audit").querySelector("details.adv");
+  if (fold) auditTplOpen = fold.open;
   const rows = spaces.filter(s => auditFilter === "all" || s.phase === auditFilter);
-  const pick = spaces.find(s => s.name === auditPick) || rows[0];
+  const pending = sizeReqs.filter(r => r.status === "pending");
   $("audit").innerHTML = `
     <div class="wrap">
-      <div class="filters">
-        ${["all","running","unclaimed","stopped"].map(f =>
-          `<button type="button" class="btn" data-filter="${f}" aria-pressed="${auditFilter===f}">${f}</button>`
-        ).join("")}
-      </div>
-      <table>
-        <thead><tr><th>Name</th><th>Owner</th><th>Phase</th><th>Default model</th><th>Slug</th><th>Last</th></tr></thead>
+      <h4 class="audit-h">Spaces</h4>
+      <table class="audit-table">
+        <thead><tr><th>Name</th><th>Owner</th><th>Size</th><th>Phase</th><th>Last</th><th></th></tr></thead>
         <tbody>
-          ${rows.map(s => `<tr class="pick" data-on="${pick && pick.name===s.name ? 1 : 0}" data-audit="${s.name}">
+          ${rows.map(s => {
+            const stopped = s.phase === "stopped";
+            return `<tr>
             <td>${s.name}</td>
             <td class="mono">${s.owner || "—"}</td>
+            <td class="mono">${s.size}</td>
             <td><span class="st ${s.phase}">${s.phase}</span></td>
-            <td class="mono">${llmLabel(s)}</td>
-            <td class="mono">${s.slug}</td>
             <td>${s.last}</td>
-          </tr>`).join("") || '<tr><td colspan="6" class="empty">No rows</td></tr>'}
+            <td>
+              <div class="pack">
+                <button type="button" class="btn icon ${stopped ? "start" : "stop"}" ${s.owner ? "" : "disabled"} data-${stopped ? "toggle" : "stop"}="${s.name}" data-kind="space" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
+                <button type="button" class="btn danger icon" data-delete="${s.name}" data-kind="space" aria-label="Delete">${ic.trash}</button>
+                <button type="button" class="btn icon" data-audit-detail="${s.name}" aria-label="Details">${ic.more}</button>
+              </div>
+            </td>
+          </tr>`;
+          }).join("") || '<tr><td colspan="6" class="empty">No rows</td></tr>'}
         </tbody>
       </table>
-      ${pick ? `<div class="inspect" style="padding:24px 0 0">${inspect(pick)}</div>` : ""}
+      <div class="audit-foot">
+        <select data-audit-filter aria-label="Filter">
+          ${["all","running","unclaimed","stopped"].map(f =>
+            `<option value="${f}" ${auditFilter===f?"selected":""}>${f}</option>`).join("")}
+        </select>
+      </div>
+      <div class="reqs">
+        <h4 class="audit-h">Requests</h4>
+        ${pending.length ? `<table>
+          <thead><tr><th>Who</th><th>Target</th><th>From</th><th>To</th><th></th></tr></thead>
+          <tbody>
+            ${pending.map(r => `<tr>
+              <td class="mono">${r.by}</td>
+              <td>${r.kind} · ${r.name}</td>
+              <td class="mono">${r.from}</td>
+              <td class="mono">${r.to}</td>
+              <td>
+                <div class="pack">
+                  <button type="button" class="btn start icon" data-size-ok="${r.id}" aria-label="Approve">${ic.check}</button>
+                  <button type="button" class="btn stop icon" data-size-no="${r.id}" aria-label="Deny">${ic.x}</button>
+                </div>
+              </td>
+            </tr>`).join("")}
+          </tbody>
+        </table>` : `<p class="note" style="margin:0">No pending requests.</p>`}
+      </div>
+      <details class="adv"${auditTplOpen ? " open" : ""}>
+        <summary>Template settings</summary>
+        <div class="adv-body">
+        <form data-sizes class="sizes">
+          <span></span>
+          <span class="sizes-lab">CPU</span>
+          <span class="sizes-lab">Memory</span>
+          <span class="sizes-lab">Disk</span>
+          <span class="size-id cap">Limit</span>
+          <input name="cpu" value="${hardTop.cpu}" aria-label="Limit CPU">
+          <input name="mem" value="${hardTop.mem}" aria-label="Limit memory">
+          <input name="disk" value="${hardTop.disk}" aria-label="Limit disk">
+          <i class="sizes-rule"></i>
+          ${SIZE_ORDER.map(id => {
+            const t = templates[id];
+            return `<span class="size-id">${id}</span>
+              <input name="${id}-cpu" value="${t.cpu}" aria-label="${id} CPU">
+              <input name="${id}-mem" value="${t.mem}" aria-label="${id} memory">
+              <input name="${id}-disk" value="${t.disk}" aria-label="${id} disk">`;
+          }).join("")}
+        </form>
+        </div>
+      </details>
     </div>`;
 }
+function workerForm(w, isNew) {
+  const cls = WORKER_CLASSES.map(c => `<option value="${c.id}" ${w.klass===c.id?"selected":""}>${c.title}</option>`).join("");
+  return `
+    <form data-${isNew ? "worker-new" : "worker"}="${w.name || "new"}" class="fields${isNew ? "" : " worker-fields"}">
+      <div class="field"><label>Name</label><input name="title" value="${w.title}" required></div>
+      <div class="field"><label>Class</label><select name="klass">${cls}</select></div>
+      <div class="field"><label>Job</label>
+        <select name="job">
+          ${["intake","watch","board","task"].map(j => `<option ${w.job===j?"selected":""}>${j}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field"><label>Replicas</label><input name="replicas" type="number" min="0" max="8" value="${w.replicas}"></div>
+      <div class="field"><label>Template</label>
+        <select name="size">${SIZE_ORDER.map(id => `<option ${w.size===id?"selected":""} ${sizeFits(id)?"":"disabled"}>${id}</option>`).join("")}</select>
+      </div>
+      <div class="field"><label>CPU</label><input name="cpu" value="${w.cpu}"></div>
+      <div class="field"><label>Memory</label><input name="mem" value="${w.mem}"></div>
+      <div class="field"><label>Disk</label><input name="disk" value="${w.disk}"></div>
+      <div class="field"><label>Image</label><input name="image" value="${w.image}"></div>
+      <div class="field"><label>Model</label><input name="model" value="${w.model || ""}"></div>
+      <div class="field"><label>Concurrency</label><input name="concurrency" type="number" min="1" max="16" value="${w.concurrency || 1}"></div>
+      <div class="field"><label>Timeout</label><input name="timeout" value="${w.timeout || ""}"></div>
+      <div class="field"><label>Schedule</label><input name="schedule" value="${w.schedule || ""}" placeholder="cron"></div>
+      <div class="field"><label>Persist PVC</label>
+        <select name="persist"><option value="on" ${w.persist?"selected":""}>on</option><option value="off" ${w.persist?"":"selected"}>off</option></select>
+      </div>
+      <div class="field"><label>Board URL</label><input name="board" value="${w.board}"></div>
+      <div class="field"><label>GitLab project</label><input name="project" value="${w.project}"></div>
+      <div class="field wide"><label>Env</label><textarea name="env" spellcheck="false">${w.env}</textarea></div>
+      ${isNew ? `<div class="actions wide" style="margin:0"><button type="submit" class="btn primary">Spin worker</button></div>` : ""}
+    </form>`;
+}
+function readWorkerForm(form, w) {
+  const d = new FormData(form);
+  w.title = d.get("title") || w.title;
+  w.klass = d.get("klass") || w.klass;
+  w.job = d.get("job") || w.job;
+  w.replicas = Number(d.get("replicas") || w.replicas);
+  w.size = d.get("size") || w.size;
+  const cpu = d.get("cpu") || w.cpu;
+  const mem = d.get("mem") || w.mem;
+  const disk = d.get("disk") || w.disk;
+  if (numOf(cpu) > numOf(hardTop.cpu) || numOf(mem) > numOf(hardTop.mem) || numOf(disk) > numOf(hardTop.disk)) {
+    toast("over hard top " + hardTop.cpu + " / " + hardTop.mem + " / " + hardTop.disk);
+    return false;
+  }
+  w.cpu = cpu;
+  w.mem = mem;
+  w.disk = disk;
+  w.image = d.get("image") || w.image;
+  w.persist = d.get("persist") === "on";
+  w.board = d.get("board") || w.board;
+  w.project = d.get("project") || w.project;
+  w.env = d.get("env") || w.env;
+  w.model = d.get("model") || w.model;
+  w.concurrency = Number(d.get("concurrency") || w.concurrency || 1);
+  w.timeout = d.get("timeout") || w.timeout;
+  w.schedule = d.get("schedule") || w.schedule;
+  w.last = "just now";
+  return true;
+}
+function createWorkerSheet() {
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `<div class="sheet wide"><h2 id="oauth-title">New worker</h2>${workerForm(blankWorker({ title: "Tang RSI" }), true)}</div>`;
+}
+function toggleWorker(name) {
+  const w = workers.find(x => x.name === name);
+  if (!w) return;
+  if (w.phase === "running") { w.phase = "stopped"; w.replicas = 0; }
+  else { w.phase = "running"; w.replicas = Math.max(1, w.replicas || 1); }
+  w.last = "just now";
+  toast(w.phase);
+  render();
+}
+function deleteWorker(name) {
+  closeOauth();
+  workers = workers.filter(x => x.name !== name);
+  if (selectedWorker === name) selectedWorker = (workers[0] || {}).name || "";
+  toast("deleted");
+  render();
+}
+function inspectWorker(w) {
+  const stopped = w.phase === "stopped";
+  return `
+    <div class="inspect-h">
+      <h2>${w.title}</h2>
+    </div>
+    <div class="actions">
+      <div class="pack">
+        ${w.board ? `<button type="button" class="btn primary icon" data-open="${w.board}" aria-label="Open board">${ic.web}</button>` : ""}
+        ${w.board ? `<button type="button" class="btn icon" data-copy="${w.board}" aria-label="Copy board URL">${ic.copy}</button>` : ""}
+        ${w.project ? `<button type="button" class="btn icon" data-copy="${w.project}" aria-label="Copy GitLab project">${ic.space}</button>` : ""}
+        <div class="rep">
+          <button type="button" class="btn icon" data-rep="${w.name}" data-delta="-1" ${w.replicas<=0?"disabled":""} aria-label="Fewer replicas">${ic.minus}</button>
+          <span title="Replicas">${w.replicas}</span>
+          <button type="button" class="btn icon" data-rep="${w.name}" data-delta="1" ${w.replicas>=8?"disabled":""} aria-label="More replicas">${ic.plus}</button>
+        </div>
+      </div>
+      <div class="pack">
+        <button type="button" class="btn icon ${stopped ? "start" : "stop"}" data-${stopped ? "w-start" : "stop"}="${w.name}" data-kind="worker" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
+        <button type="button" class="btn danger icon" data-delete="${w.name}" data-kind="worker" aria-label="Delete">${ic.trash}</button>
+      </div>
+    </div>
+    <div class="stats">
+      ${statsGroup("Worker", [
+        ["Status", `<span class="st ${w.phase}">${w.phase}</span>`],
+        ["Class", w.klass],
+        ["Job", w.job],
+        ["Size", w.size],
+        ["Last", w.last],
+      ])}
+      ${statsGroup("Workload", [
+        ["Replicas", String(w.replicas)],
+        ["Model", w.model || "—"],
+        ["Image", w.image],
+        ["Persist", w.persist ? "on" : "off"],
+      ])}
+    </div>
+    ${usageGraphs(w)}
+    ${procTable(w.name, w.procs || [])}
+    <details class="adv fleet-set"${fleetSetOpen ? " open" : ""}>
+      <summary>Settings</summary>
+      <div class="adv-body">${workerForm(w, false)}</div>
+    </details>`;
+}
 function renderFleet() {
+  const fold = $("fleet").querySelector("details.fleet-set");
+  if (fold) fleetSetOpen = fold.open;
+  const w = workers.find(x => x.name === selectedWorker) || workers[0];
+  if (w) selectedWorker = w.name;
   $("fleet").innerHTML = `
-    <div class="wrap">
-      <table>
-        <thead><tr><th>Field</th><th>Value</th></tr></thead>
-        <tbody>
-          <tr><td>Fleet</td><td class="mono">hermes · replicas 2</td></tr>
-          <tr><td>Quota</td><td class="mono">maxPerUser 1</td></tr>
-          <tr><td>Yours</td><td class="mono">${mine().length}</td></tr>
-          <tr><td>Unassigned pool</td><td class="mono">${spaces.filter(s => !s.owner).length}</td></tr>
-          <tr><td>Director SSO</td><td class="mono">Authentik group</td></tr>
-          <tr><td>Ingress host</td><td class="mono">&lt;hash&gt;.hermes.dataknife.net</td></tr>
-          <tr><td>TLS</td><td class="mono">Certificate *.hermes.dataknife.net · Let's Encrypt DNS-01 (operator)</td></tr>
-        </tbody>
-      </table>
-      <p class="note" style="margin:20px 0 8px">Request space binds the signed-in user. Warm replicas exist so that is fast. Users never press Claim.</p>
-      <svg class="graph" viewBox="0 0 920 170" role="img" aria-label="Request binds Authentik user to a Hermes instance">
-        <rect x="8" y="50" width="160" height="70" rx="8" fill="var(--card)" stroke="var(--border)"/>
-        <text x="88" y="80" text-anchor="middle" fill="var(--midground)" font-family="Mona Sans, system-ui" font-size="13">Authentik</text>
-        <text x="88" y="100" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">lee</text>
-        <path d="M168 85 H 214" stroke="var(--midground)" fill="none"/>
-        <rect x="214" y="50" width="170" height="70" rx="8" fill="var(--card)" stroke="var(--midground)"/>
-        <text x="299" y="80" text-anchor="middle" fill="var(--foreground)" font-family="Mona Sans, system-ui" font-size="13">Director</text>
-        <text x="299" y="100" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">Request space</text>
-        <path d="M384 85 H 430" stroke="var(--midground)" fill="none"/>
-        <rect x="430" y="18" width="200" height="58" rx="8" fill="var(--card)" stroke="var(--border)"/>
-        <text x="530" y="42" text-anchor="middle" fill="var(--warn)" font-family="Mona Sans, system-ui" font-size="13">Warm replica</text>
-        <text x="530" y="60" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">admin sees these</text>
-        <rect x="430" y="94" width="200" height="58" rx="8" fill="var(--card)" stroke="var(--ok)"/>
-        <text x="530" y="118" text-anchor="middle" fill="var(--ok)" font-family="Mona Sans, system-ui" font-size="13">Your space</text>
-        <text x="530" y="136" text-anchor="middle" fill="var(--muted)" font-family="Mona Sans, system-ui" font-size="12">owner = lee</text>
-        <path d="M530 76 V 94" stroke="var(--midground)" fill="none"/>
-        <path d="M630 123 H 676" stroke="var(--ok)" fill="none"/>
-        <rect x="676" y="94" width="220" height="58" rx="8" fill="var(--card)" stroke="var(--border)"/>
-        <text x="786" y="118" text-anchor="middle" fill="var(--foreground)" font-family="Mona Sans, system-ui" font-size="13">STS + PVC</text>
-        <text x="786" y="136" text-anchor="middle" fill="var(--muted)" font-family="ui-monospace, SF Mono, monospace" font-size="12">&lt;hash&gt;.hermes…</text>
-      </svg>
+    <div class="spaces">
+      <div class="list">
+        ${workers.map(x => `
+          <button type="button" class="row" aria-selected="${w && x.name === w.name}" data-w-pick="${x.name}">
+            <div class="n">${phaseDot(x.phase)}${x.title}</div>
+          </button>`).join("") || '<div class="empty">No workers. Spin one.</div>'}
+      </div>
+      <div class="inspect">${w ? inspectWorker(w) : '<p class="note">Spin a Tang RSI worker. Unattended Hermes — no Desktop.</p>'}</div>
     </div>`;
 }
 function render() {
-  renderStrip();
   if (!signedIn) {
     document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "spaces"));
     heads();
@@ -804,12 +1539,12 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-set],[data-attach],[data-oauth-close],[data-deeplink],[data-logout],[data-signin]");
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-rep]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
     return;
   }
-  if (t.dataset.themeSet) setTheme(t.dataset.themeSet, true);
+  if (t.dataset.themeCycle) cycleTheme();
   else if (t.dataset.logout) logout();
   else if (t.dataset.signin) signin();
   else if (t.dataset.tab) { if (!signedIn) { toast("sign in first"); return; } showTab(t.dataset.tab); }
@@ -817,26 +1552,156 @@ document.body.addEventListener("click", (e) => {
   else if (t.dataset.audit) { auditPick = t.dataset.audit; render(); }
   else if (t.dataset.filter) { auditFilter = t.dataset.filter; render(); }
   else if (t.dataset.toggle) toggle(t.dataset.toggle);
+  else if (t.dataset.stopConfirm) {
+    closeOauth();
+    if (t.dataset.kind === "worker") toggleWorker(t.dataset.stopConfirm);
+    else toggle(t.dataset.stopConfirm);
+  }
+  else if (t.dataset.stop) confirmStop(t.dataset.kind || "space", t.dataset.stop);
+  else if (t.dataset.spin) createWorkerSheet();
+  else if (t.dataset.wPick) { selectedWorker = t.dataset.wPick; render(); }
+  else if (t.dataset.wStart) toggleWorker(t.dataset.wStart);
+  else if (t.dataset.rep) {
+    const w = workers.find(x => x.name === t.dataset.rep);
+    const d = Number(t.dataset.delta);
+    if (w && d) {
+      w.replicas = Math.max(0, Math.min(8, (w.replicas || 0) + d));
+      if (w.replicas === 0) w.phase = "stopped";
+      else if (w.phase === "stopped") w.phase = "running";
+      toast(w.replicas + " replicas");
+      render();
+    }
+  }
+  else if (t.dataset.kill) {
+    const owner = t.dataset.owner;
+    const s = spaces.find(x => x.name === owner);
+    const w = workers.find(x => x.name === owner);
+    const obj = s || w;
+    if (obj) obj.procs = (obj.procs || []).filter(p => p.id !== t.dataset.kill);
+    toast("stopped " + t.dataset.kill);
+    render();
+  }
+  else if (t.dataset.sizeReqOk) {
+    const s = spaces.find(x => x.name === t.dataset.sizeReqOk);
+    const pick = document.querySelector("[data-size-pick]");
+    const to = t.dataset.to || (pick && pick.value);
+    closeOauth();
+    if (!s || !to) return;
+    if (pendingReq("space", s.name)) { toast("already pending"); return; }
+    if (!sizeFits(to)) { toast(to + " over hard top"); return; }
+    if (SIZE_ORDER.indexOf(to) <= SIZE_ORDER.indexOf(s.size)) { toast("increases only"); return; }
+    sizeReqs.push({ id: "r" + Date.now(), kind: "space", name: s.name, from: s.size, to, by: me, status: "pending" });
+    toast("requested " + to);
+    render();
+  }
+  else if (t.dataset.sizeReq) {
+    const s = spaces.find(x => x.name === t.dataset.sizeReq);
+    if (!s) return;
+    if (pendingReq("space", s.name)) { toast("already pending"); return; }
+    confirmSizeReq(s.name);
+  }
+  else if (t.dataset.auditDetail) showAuditDetail(t.dataset.auditDetail);
+  else if (t.dataset.setDefault) attach(selected, t.dataset.setDefault);
+  else if (t.dataset.sizeOk) {
+    const r = sizeReqs.find(x => x.id === t.dataset.sizeOk);
+    if (!r) return;
+    const obj = r.kind === "worker" ? workers.find(x => x.name === r.name) : spaces.find(x => x.name === r.name);
+    if (obj && applySize(obj, r.to)) { r.status = "approved"; toast("approved " + r.to); render(); }
+  }
+  else if (t.dataset.sizeNo) {
+    const r = sizeReqs.find(x => x.id === t.dataset.sizeNo);
+    if (r) { r.status = "denied"; toast("denied"); render(); }
+  }
   else if (t.dataset.open) window.open(t.dataset.open, "_blank", "noopener");
   else if (t.dataset.copy) copy(t.dataset.copy);
   else if (t.dataset.request) requestSpace();
+  else if (t.dataset.deleteConfirm) {
+    if (t.dataset.kind === "worker") deleteWorker(t.dataset.deleteConfirm);
+    else deleteSpace(t.dataset.deleteConfirm);
+  }
+  else if (t.dataset.delete) confirmDelete(t.dataset.kind || "space", t.dataset.delete);
   else if (t.dataset.attach) attach(selected, t.dataset.attach);
   else if (t.dataset.oauthClose) closeOauth();
   else if (t.dataset.deeplink) { window.location.href = t.dataset.deeplink; toast("opening Desktop"); }
 });
 document.body.addEventListener("change", (e) => {
-  const sel = e.target.closest("[data-default-space]");
-  if (sel) setDefault(sel.dataset.defaultSpace, sel.value);
+  const def = e.target.closest("[data-default-space]");
+  if (def) setDefault(def.dataset.defaultSpace, def.value);
+  const spaceSel = e.target.closest("[data-model-space]");
+  if (spaceSel) { selected = spaceSel.value; render(); }
+  const filt = e.target.closest("[data-audit-filter]");
+  if (filt) {
+    const fold = document.querySelector("#audit details.adv");
+    if (fold) auditTplOpen = fold.open;
+    auditFilter = filt.value;
+    render();
+  }
+  const sizes = e.target.closest("form[data-sizes]");
+  if (sizes) saveSizes(sizes);
+  const wform = e.target.closest("form[data-worker]");
+  if (wform && !wform.hasAttribute("data-worker-new")) {
+    const w = workers.find(x => x.name === wform.dataset.worker);
+    if (w && readWorkerForm(wform, w)) toast("worker saved");
+  }
+  const size = e.target.closest("select[name=size]");
+  const form = size && size.closest("form[data-worker],form[data-worker-new]");
+  if (form) {
+    const t = templates[size.value];
+    if (t) {
+      if (form.cpu) form.cpu.value = t.cpu;
+      if (form.mem) form.mem.value = t.mem;
+      if (form.disk) form.disk.value = t.disk;
+    }
+  }
 });
 document.body.addEventListener("submit", (e) => {
-  const form = e.target.closest("form[data-cfg]");
+  if (e.target.closest("form[data-sizes],form[data-worker]")) { e.preventDefault(); return; }
+  const form = e.target.closest("form[data-cfg],form[data-worker],form[data-worker-new],form[data-admin-size]");
   if (!form) return;
   e.preventDefault();
-  saveCfg(form.dataset.cfg, form);
+  if (form.dataset.cfg) { saveCfg(form.dataset.cfg, form); return; }
+  if (form.dataset.adminSize) {
+    const s = spaces.find(x => x.name === form.dataset.adminSize) || workers.find(x => x.name === form.dataset.adminSize);
+    if (s && applySize(s, form.size.value)) { toast("size " + s.size); render(); }
+    return;
+  }
+  if (form.hasAttribute("data-worker-new")) {
+    const n = workers.length + 1;
+    const w = blankWorker({ name: "worker-" + n, phase: "running" });
+    if (!readWorkerForm(form, w)) return;
+    workers.push(w);
+    selectedWorker = w.name;
+    closeOauth();
+    toast("worker running");
+    render();
+    return;
+  }
+  const w = workers.find(x => x.name === form.dataset.worker);
+  if (w && readWorkerForm(form, w)) { toast("worker saved"); render(); }
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeOauth(); });
-const saved = localStorage.getItem("director-theme");
-if (saved === "dark" || saved === "light") setTheme(saved, false);
+const chartTip = $("chart-tip");
+document.body.addEventListener("mousemove", (e) => {
+  const g = e.target.closest("svg.spark");
+  if (!g || !chartTip) { if (chartTip) chartTip.style.display = "none"; return; }
+  let vals = [];
+  try { vals = JSON.parse(g.getAttribute("data-spark") || "[]"); } catch { vals = []; }
+  if (!vals.length) return;
+  const rect = g.getBoundingClientRect();
+  const i = Math.max(0, Math.min(vals.length - 1, Math.round((e.clientX - rect.left) / Math.max(rect.width, 1) * (vals.length - 1))));
+  const ago = (vals.length - 1 - i) * 5;
+  chartTip.textContent = g.dataset.label + "  " + vals[i] + (g.dataset.unit || "") + "  ·  " + (ago ? ago + "m ago" : "now");
+  chartTip.style.display = "block";
+  chartTip.style.left = Math.min(window.innerWidth - 160, e.clientX + 12) + "px";
+  chartTip.style.top = (e.clientY - 28) + "px";
+});
+document.body.addEventListener("mouseleave", () => { if (chartTip) chartTip.style.display = "none"; });
+const legacy = localStorage.getItem("director-theme");
+if (!localStorage.getItem("director-theme-pref") && (legacy === "dark" || legacy === "light")) themePref = legacy;
+setTheme(themePref, false);
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  if (themePref === "auto") setTheme("auto", false);
+});
 loadSpaces().then(() => render());
 </script>
 </body>
