@@ -683,7 +683,7 @@ fn env_auth_spec() -> Result<bolster_crd::AgentAuthSpec, Error> {
     };
     let users = match env::var("BOLSTER_OIDC_USERS") {
         Ok(s) if !s.trim().is_empty() => s,
-        _ => env::var("BOLSTER_DEFAULT_OWNER").unwrap_or_default(),
+        _ => required_env("BOLSTER_DEFAULT_OWNER")?,
     };
     Ok(AgentAuthSpec {
         mode,
@@ -739,6 +739,10 @@ mod tests {
             super::required_env_value("BOLSTER_CLUSTER", " nprd-apps ").unwrap(),
             "nprd-apps"
         );
+        assert!(matches!(
+            super::required_env_value("BOLSTER_DEFAULT_OWNER", ""),
+            Err(Error::MissingEnv("BOLSTER_DEFAULT_OWNER"))
+        ));
     }
 
     fn list(results: Value) -> ResponseTemplate {

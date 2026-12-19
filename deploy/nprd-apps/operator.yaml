@@ -37,8 +37,6 @@ spec:
               value: hermes
             - name: BOLSTER_DIRECTOR_BIND
               value: 0.0.0.0:8080
-            - name: BOLSTER_DEFAULT_OWNER
-              value: lee
             - name: BOLSTER_DIRECTOR_MUTATE_CIDRS
               # nprd nodes + workstation VLAN (Hermes desktop / this LAN).
               value: 192.168.14.0/24,192.168.3.0/24
@@ -48,9 +46,10 @@ spec:
               # (kube-system/rke2-traefik only), not this CIDR alone.
               value: 10.42.0.0/16
             # AUTHENTIK_URL + AUTHENTIK_TOKEN from out-of-band Secret
-            # bolster-authentik. Overlay does not pin the issuer host or
-            # OIDC user list; users default to BOLSTER_DEFAULT_OWNER /
-            # space owner.
+            # bolster-authentik. Overlay does not pin the issuer host.
+            # OIDC users default to BOLSTER_DEFAULT_OWNER / space owner.
+            - name: BOLSTER_DEFAULT_OWNER
+              value: lee
             - name: AUTHENTIK_URL
               valueFrom:
                 secretKeyRef:
