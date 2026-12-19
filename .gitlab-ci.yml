@@ -185,7 +185,10 @@ deploy-gateway:
       echo "Applying deploy/nprd-apps (clone-template STS + operator)"
       kubectl --context "$CONTEXT" apply -k deploy/nprd-apps
       # apply -k does not prune. Drop leftover Slice 0 Ingress explicitly.
-      kubectl --context "$CONTEXT" -n hermes delete ingress gateway --ignore-not-found
+      # Role Ingress delete is manual (ci-rbac.yaml, not the token Secret).
+      if ! kubectl --context "$CONTEXT" -n hermes delete ingress gateway --ignore-not-found; then
+        echo "leftover Ingress gateway: delete failed; re-apply hermes-deploy Role from ci-rbac.yaml"
+      fi
       SHA_TAG="${CI_COMMIT_SHORT_SHA:-$CI_PIPELINE_ID}"
       DEST="${HARBOR_REGISTRY:-harbor.dataknife.net}/${HARBOR_PROJECT:-library}/${OPERATOR_IMAGE:-bolster-operator}:$SHA_TAG"
       echo "Pinning operator image $DEST"
