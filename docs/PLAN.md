@@ -60,17 +60,18 @@ Prove the **same objects** the operator will later reconcile. No Hermeum chart.
 
 - [x] `deploy/nprd-apps/` in this repo: Namespace, ConfigMap, StatefulSet
       (`nousresearch/hermes-agent`, `gateway run`), PVC, Service 9120, Traefik Ingress
-- [ ] GitHub `main` → GitLab `dk-raas/dkai/agents/bolster` → Harbor operator image
+- [x] GitHub `main` → GitLab `dk-raas/dkai/agents/bolster` → Harbor operator image
       + `kubectl apply -k deploy/nprd-apps` on **nprd-apps**
-- [ ] Webapp published (HTTPS + session token); Desktop **Remote machine** Test
-      passes HTTP and WebSocket
-- [ ] Laptop closed: cron / session on the gateway continues
-- [ ] Optional: `CURSOR_API_KEY` + `cursor-subscription-directsdk` (or xAI) on
-      that instance
+- [x] Webapp published (HTTPS); Desktop **Remote machine** uses session token
+      or space `/login`. Human WebSocket Test is still a laptop check.
+- [ ] Laptop closed: cron / session on the gateway continues (human)
+- [x] Optional: xAI OAuth SuperGrok on Slice 0 (`xai-oauth`, not Cursor key)
 
 ### Director chrome
 
-Approved UI in [`web/director.html`](../web/director.html). Operator serves it.
+Approved UI in [`web/director.html`](../web/director.html). Operator serves it
+at https://bolster.dataknife.net. Chrome is inspect packs + Audit/Fleet; APIs
+beyond list remain 501 until director SSO.
 
 - [x] Spaces / Models / Audit / Fleet chrome, Authentik Sign in / Log out
 - [x] Identity: 5-hex hash, slug `hermes-<hash>`, host `<hash>.hermes.dataknife.net`
@@ -132,7 +133,7 @@ Approved UI in [`web/director.html`](../web/director.html). Operator serves it.
 
 - Admission validation webhook
 - gVisor/Kata RuntimeClass profiles
-- Director HTTP API (Inferge / non-GitOps task submit)
+- Director SSO + request/toggle (HTTP exists; create/toggle are 501)
 - Multi-namespace tenancy controls
 
 ## Non-goals (near term)

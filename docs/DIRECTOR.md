@@ -35,12 +35,15 @@ slug, `client_id`, Ingress host, or `metadata.name`.
 
 | Pane | Who | Actions |
 |------|-----|---------|
-| Spaces | signed-in user | Request space, start/stop, Hermes Web, Hermes Desktop |
+| Spaces | signed-in user | Request space, inspect packs, start/stop, delete, request-increase |
 | Models | owner | device-code OAuth attach, then default model for that provider |
-| Audit / Fleet | admin | every instance, warm pool, quota |
+| Audit | admin | Spaces table, Requests, Limit + small/medium/large templates |
+| Fleet | admin | Unattended workers (spin / start / stop / delete); size under Settings |
 
 Request binds `preferred_username` immediately. No Claim control. One director
-Authentik app (group-gated); each space still gets `hermes-<hash>`.
+Authentik app (group-gated); each space still gets `hermes-<hash>`. Request
+and start/stop are **501 until director SSO**. Delete and size-increase are
+chrome-only until those APIs exist.
 
 Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**
 (monitor glyph), labels on hover. Official girl mark is the same for both
