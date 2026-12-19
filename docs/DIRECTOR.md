@@ -44,9 +44,10 @@ Request binds `preferred_username` immediately. No Claim control. One director
 Authentik app (group-gated); each space still gets `hermes-<hash>`. Slice 0 is
 1-user: list / request / start-stop / delete / size hit live StatefulSets.
 Owner defaults to `BOLSTER_DEFAULT_OWNER` (`lee`) until director SSO. Mutations
-are LAN-only (`BOLSTER_DIRECTOR_MUTATE_CIDRS`, default `192.168.14.0/24` via
-Traefik `X-Real-Ip` or the last `X-Forwarded-For` hop) — that is not director
-SSO. Traefik must overwrite those headers. Delete refuses Slice 0 `gateway`.
+are LAN-only (`BOLSTER_DIRECTOR_MUTATE_CIDRS`, default `192.168.14.0/24`). The
+TCP peer must be on that LAN, or a trusted proxy (`BOLSTER_DIRECTOR_TRUSTED_PROXIES`,
+default `10.0.0.0/8`) whose last `X-Forwarded-For` hop is on the LAN. `X-Real-Ip`
+is ignored. That is not director SSO. Delete refuses Slice 0 `gateway`.
 Extra spaces get `bolster.dataknife.ai/space` so they do not join the gateway
 Service.
 

@@ -4,13 +4,11 @@
 //! chrome and SSA-applies `director` Service + Ingress `bolster.dataknife.net`
 //! (Traefik default wildcard; one label). Spaces are live StatefulSets.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use std::net::Ipv4Addr;
-
-use axum::extract::{Path, Request, State};
+use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -43,6 +41,7 @@ struct App {
     namespace: String,
     owner: String,
     mutate_cidrs: Vec<(u32, u32)>,
+    trusted_proxies: Vec<(u32, u32)>,
     client: Option<Client>,
 }
 
@@ -101,7 +100,11 @@ pub async fn run() -> anyhow::Result<()> {
     let addr: SocketAddr = bind.parse()?;
     tracing::info!(%addr, host = DIRECTOR_PUBLIC_HOST, "director listening");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router(app)).await?;
+    axum::serve(
+        listener,
+        router(app).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -133,14 +136,21 @@ fn router(app: App) -> Router {
 
 async fn require_lan(
     State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     req: Request,
     next: Next,
 ) -> Response {
-    if req.method() == Method::GET {
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
         return next.run(req).await;
     }
-    if mutate_ok(&app, &headers) {
+    let Some(peer) = peer_ipv4(addr) else {
+        return fail(
+            StatusCode::FORBIDDEN,
+            "mutations are LAN-only until director SSO",
+        );
+    };
+    if mutate_ok(&app, peer, &headers) {
         next.run(req).await
     } else {
         fail(
@@ -165,14 +175,19 @@ fn parse_cidrs(raw: &str) -> Vec<(u32, u32)> {
     raw.split(',').filter_map(parse_cidr).collect()
 }
 
-fn client_ipv4(headers: &HeaderMap) -> Option<Ipv4Addr> {
-    if let Some(ip) = headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.trim().parse().ok())
-    {
-        return Some(ip);
+fn in_cidrs(cidrs: &[(u32, u32)], ip: Ipv4Addr) -> bool {
+    let n = u32::from(ip);
+    cidrs.iter().any(|(net, mask)| n & mask == *net)
+}
+
+fn peer_ipv4(addr: SocketAddr) -> Option<Ipv4Addr> {
+    match addr.ip() {
+        IpAddr::V4(ip) => Some(ip),
+        IpAddr::V6(ip) => ip.to_ipv4_mapped(),
     }
+}
+
+fn last_xff(headers: &HeaderMap) -> Option<Ipv4Addr> {
     let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
     raw.split(',')
         .rev()
@@ -180,15 +195,17 @@ fn client_ipv4(headers: &HeaderMap) -> Option<Ipv4Addr> {
         .find_map(|s| s.parse().ok())
 }
 
-fn mutate_ok(app: &App, headers: &HeaderMap) -> bool {
+fn mutate_ok(app: &App, peer: Ipv4Addr, headers: &HeaderMap) -> bool {
     if app.mutate_cidrs.is_empty() {
         return false;
     }
-    let Some(ip) = client_ipv4(headers) else {
+    if in_cidrs(&app.mutate_cidrs, peer) {
+        return true;
+    }
+    if !in_cidrs(&app.trusted_proxies, peer) {
         return false;
-    };
-    let n = u32::from(ip);
-    app.mutate_cidrs.iter().any(|(net, mask)| n & mask == *net)
+    }
+    last_xff(headers).is_some_and(|ip| in_cidrs(&app.mutate_cidrs, ip))
 }
 
 async fn index() -> Html<&'static str> {
@@ -324,6 +341,10 @@ impl App {
             &std::env::var("BOLSTER_DIRECTOR_MUTATE_CIDRS")
                 .unwrap_or_else(|_| "192.168.14.0/24".into()),
         );
+        let trusted_proxies = parse_cidrs(
+            &std::env::var("BOLSTER_DIRECTOR_TRUSTED_PROXIES")
+                .unwrap_or_else(|_| "10.0.0.0/8".into()),
+        );
         let client = match Client::try_default().await {
             Ok(c) => Some(c),
             Err(err) => {
@@ -336,6 +357,7 @@ impl App {
             namespace,
             owner,
             mutate_cidrs,
+            trusted_proxies,
             client,
         }
     }
@@ -994,34 +1016,40 @@ mod tests {
         assert!(rbac.contains("resources: [\"services\"]"));
         assert!(rbac.contains("BOLSTER_DEFAULT_OWNER"));
         assert!(rbac.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
+        assert!(rbac.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
     }
 
     #[test]
     fn mutations_are_lan_only() {
+        let lan: Ipv4Addr = "192.168.14.10".parse().unwrap();
+        let proxy: Ipv4Addr = "10.1.2.3".parse().unwrap();
+        let public: Ipv4Addr = "8.8.8.8".parse().unwrap();
         let app = App {
             cluster: "nprd-apps".into(),
             namespace: "hermes".into(),
             owner: "lee".into(),
             mutate_cidrs: parse_cidrs("192.168.14.0/24"),
+            trusted_proxies: parse_cidrs("10.0.0.0/8"),
             client: None,
         };
+        let empty = HeaderMap::new();
+        assert!(mutate_ok(&app, lan, &empty));
         let mut headers = HeaderMap::new();
         headers.insert("x-real-ip", "192.168.14.10".parse().unwrap());
-        assert!(mutate_ok(&app, &headers));
+        assert!(!mutate_ok(&app, proxy, &headers));
         headers.clear();
         headers.insert("x-forwarded-for", "8.8.8.8, 192.168.14.10".parse().unwrap());
-        assert!(mutate_ok(&app, &headers));
+        assert!(mutate_ok(&app, proxy, &headers));
         headers.insert("x-forwarded-for", "192.168.14.10, 8.8.8.8".parse().unwrap());
-        assert!(!mutate_ok(&app, &headers));
-        headers.clear();
-        headers.insert("x-forwarded-for", "8.8.8.8".parse().unwrap());
-        assert!(!mutate_ok(&app, &headers));
-        assert!(!mutate_ok(&app, &HeaderMap::new()));
+        assert!(!mutate_ok(&app, proxy, &headers));
+        headers.insert("x-forwarded-for", "192.168.14.10".parse().unwrap());
+        assert!(!mutate_ok(&app, public, &headers));
+        assert!(!mutate_ok(&app, proxy, &empty));
         let closed = App {
             mutate_cidrs: Vec::new(),
             ..app.clone()
         };
-        headers.insert("x-forwarded-for", "192.168.14.10".parse().unwrap());
-        assert!(!mutate_ok(&closed, &headers));
+        assert!(!mutate_ok(&closed, lan, &empty));
+        assert!(!mutate_ok(&closed, proxy, &headers));
     }
 }

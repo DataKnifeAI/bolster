@@ -41,6 +41,8 @@ spec:
               value: lee
             - name: BOLSTER_DIRECTOR_MUTATE_CIDRS
               value: 192.168.14.0/24
+            - name: BOLSTER_DIRECTOR_TRUSTED_PROXIES
+              value: 10.0.0.0/8
           ports:
             - name: http
               containerPort: 8080
