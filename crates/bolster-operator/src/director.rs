@@ -1076,17 +1076,22 @@ mod tests {
         let sts = include_str!("../../../deploy/nprd-apps/statefulset.yaml");
         assert!(svc.contains("bolster.dataknife.ai/space: gateway"));
         assert!(sts.contains("bolster.dataknife.ai/space: gateway"));
-        let rbac = include_str!("../../../deploy/nprd-apps/operator.yaml");
-        assert!(rbac.contains("persistentvolumeclaims"));
-        assert!(rbac.contains("configmaps"));
-        assert!(rbac.contains("resources: [\"services\"]"));
-        assert!(rbac.contains("BOLSTER_DEFAULT_OWNER"));
-        assert!(rbac.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
-        assert!(rbac.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
-        assert!(rbac.contains("10.42.0.0/16"));
-        assert!(!rbac.contains("10.0.0.0/8"));
-        assert!(rbac.contains("rke2-traefik"));
-        assert!(rbac.contains("name: director-ingress"));
+        let gitops = include_str!("../../../deploy/nprd-apps/operator.yaml");
+        assert!(gitops.contains("persistentvolumeclaims"));
+        assert!(gitops.contains("configmaps"));
+        assert!(gitops.contains("resources: [\"services\"]"));
+        assert!(gitops.contains("BOLSTER_DEFAULT_OWNER"));
+        assert!(gitops.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
+        assert!(gitops.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
+        assert!(gitops.contains("10.42.0.0/16"));
+        assert!(!gitops.contains("10.0.0.0/8"));
+        assert!(gitops.contains("rke2-traefik"));
+        assert!(gitops.contains("name: director-ingress"));
+        let deploy = include_str!("../../../deploy/nprd-apps/ci-rbac.yaml");
+        assert!(deploy.contains("resources: [\"serviceaccounts\"]"));
+        assert!(deploy.contains("resources: [\"roles\", \"rolebindings\"]"));
+        assert!(deploy.contains("\"delete\""));
+        assert!(!deploy.contains("resources: [\"secrets\"]"));
     }
 
     #[test]
