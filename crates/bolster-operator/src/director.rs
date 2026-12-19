@@ -386,7 +386,7 @@ async fn apply_size(
     } else {
         body.size
     };
-    match set_size(&app, &name, &size).await {
+    match set_size(&app, &name, &size, false).await {
         Ok(spaces) => spaces_ok(spaces),
         Err(err) => fail(status_for(&err), err),
     }
@@ -428,11 +428,24 @@ fn status_for(err: &anyhow::Error) -> StatusCode {
         StatusCode::NOT_FOUND
     } else if m.contains("cannot delete")
         || m.contains("cannot stop")
+        || m.contains("cannot patch")
         || m.contains("increases only")
         || m.contains("already")
         || m.contains("settings conflict")
     {
         StatusCode::CONFLICT
+    } else if m.contains("invalid")
+        || m.contains("unknown size")
+        || m.contains("over hard top")
+        || m.contains("must be")
+        || m.contains("required")
+        || m.contains("kind mismatch")
+        || m.contains("no model block")
+        || m.contains("not a fleet")
+        || m.contains("not a Hermes")
+        || m.contains("not applied")
+    {
+        StatusCode::BAD_REQUEST
     } else {
         StatusCode::BAD_GATEWAY
     }
@@ -496,7 +509,7 @@ async fn spin_worker(State(app): State<Arc<App>>, Json(body): Json<WorkerBody>) 
         Ok(workers) => Json(workers).into_response(),
         Err(err) => {
             tracing::error!(error = %err, "spin worker");
-            fail(StatusCode::BAD_GATEWAY, err)
+            fail(status_for(&err), err)
         }
     }
 }
@@ -542,7 +555,7 @@ async fn apply_worker_size(
     } else {
         body.size
     };
-    match set_size(&app, &name, &size).await {
+    match set_size(&app, &name, &size, true).await {
         Ok(_) => match load_workers(&app).await {
             Ok(w) => Json(w).into_response(),
             Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
@@ -1069,7 +1082,8 @@ async fn load_pod_usage(
     let Ok(list) = api.list(&ListParams::default()).await else {
         return std::collections::BTreeMap::new();
     };
-    let mut out = std::collections::BTreeMap::new();
+    let mut totals: std::collections::BTreeMap<String, (u64, u64)> =
+        std::collections::BTreeMap::new();
     for item in list {
         let pod = item.metadata.name.clone().unwrap_or_default();
         let sts = sts_name_from_pod(&pod).to_string();
@@ -1090,17 +1104,24 @@ async fn load_pod_usage(
         if cpu_m == 0 && mem_mi == 0 {
             continue;
         }
-        out.insert(
-            sts,
-            UsageView {
-                cpu: Some(format!("{cpu_m}m")),
-                mem: Some(format!("{mem_mi}Mi")),
-                cpu_pct: None,
-                mem_pct: None,
-            },
-        );
+        let e = totals.entry(sts).or_insert((0, 0));
+        e.0 = e.0.saturating_add(cpu_m);
+        e.1 = e.1.saturating_add(mem_mi);
     }
-    out
+    totals
+        .into_iter()
+        .map(|(sts, (cpu_m, mem_mi))| {
+            (
+                sts,
+                UsageView {
+                    cpu: Some(format!("{cpu_m}m")),
+                    mem: Some(format!("{mem_mi}Mi")),
+                    cpu_pct: None,
+                    mem_pct: None,
+                },
+            )
+        })
+        .collect()
 }
 
 fn ann<'a>(item: &'a StatefulSet, key: &str) -> &'a str {
@@ -1249,7 +1270,7 @@ async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<Worke
     let public_url = format!("http://{name}.{}.svc:9120", app.namespace);
     let mut yaml = space_config_yaml(src, &public_url);
     if !body.model.trim().is_empty() {
-        yaml = set_model_default(&yaml, body.model.trim());
+        yaml = set_model_default(&yaml, body.model.trim())?;
     }
     let cm_name = space_config_name(&name);
     let mut stamp = body.clone();
@@ -1287,10 +1308,9 @@ async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<Worke
             "requests": { "cpu": req_cpu, "memory": req_mem }
         });
     }
-    if let Some(r) = body.replicas {
-        anyhow::ensure!((1..=8).contains(&r), "replicas must be 1..=8");
-        v["spec"]["replicas"] = json!(r);
-    }
+    let dest = body.replicas.unwrap_or(1);
+    anyhow::ensure!((1..=8).contains(&dest), "replicas must be 1..=8");
+    v["spec"]["replicas"] = json!(dest);
     body_sts = serde_json::from_value(v)?;
     cm_api
         .create(
@@ -1364,7 +1384,7 @@ async fn patch_model(app: &App, name: &str, model: &str) -> anyhow::Result<Vec<S
         .as_ref()
         .and_then(|d| d.get("config.yaml"))
         .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
-    let yaml = set_model_default(src, model);
+    let yaml = set_model_default(src, model)?;
     cm_api
         .patch(
             &cm_name,
@@ -1705,7 +1725,12 @@ fn space_ingress(namespace: &str, name: &str, host: &str) -> Value {
     })
 }
 
-async fn set_size(app: &App, name: &str, size: &str) -> anyhow::Result<Vec<SpaceView>> {
+async fn set_size(
+    app: &App,
+    name: &str,
+    size: &str,
+    worker: bool,
+) -> anyhow::Result<Vec<SpaceView>> {
     let settings = load_settings(app).await?;
     let tpl = settings
         .templates
@@ -1717,6 +1742,7 @@ async fn set_size(app: &App, name: &str, size: &str) -> anyhow::Result<Vec<Space
     let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
     let item = sts_api.get(name).await?;
     anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    anyhow::ensure!(is_worker_sts(&item) == worker, "{name} kind mismatch");
     let (_, _, cname) = container_resources(&item);
     let (req_cpu, req_mem) = requests_for(size);
     sts_api
@@ -1802,7 +1828,7 @@ async fn resolve_size_request(app: &App, id: &str, approve: bool) -> anyhow::Res
         (req.name.clone(), req.to.clone())
     };
     if approve {
-        set_size(app, &name, &to).await?;
+        set_size(app, &name, &to, false).await?;
     }
     patch_settings(app, |settings| {
         let req = settings

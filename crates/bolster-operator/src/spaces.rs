@@ -243,14 +243,26 @@ pub fn sts_name_from_pod(pod: &str) -> &str {
     pod.rsplit_once('-').map(|(a, _)| a).unwrap_or(pod)
 }
 
-/// Hermes `model.provider` / `model.default` from config.yaml.
+fn is_top_level_model(line: &str) -> bool {
+    !line.starts_with(' ') && !line.starts_with('\t') && line.trim_end() == "model:"
+}
+
+/// Hermes model id written into `model.default` (no YAML metacharacters).
+pub fn valid_model_id(s: &str) -> bool {
+    let s = s.trim();
+    (1..=128).contains(&s.len())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/'))
+}
+
+/// Hermes `model.provider` / `model.default` from a top-level `model:` block.
 pub fn parse_model(yaml: &str) -> (String, String) {
     let mut in_model = false;
     let mut provider = String::new();
     let mut default = String::new();
     for line in yaml.lines() {
         let trimmed = line.trim_start();
-        if trimmed == "model:" || trimmed.starts_with("model:") && trimmed.trim_end() == "model:" {
+        if is_top_level_model(line) {
             in_model = true;
             continue;
         }
@@ -284,14 +296,17 @@ pub fn llm_id(provider: &str) -> String {
     }
 }
 
-pub fn set_model_default(yaml: &str, model: &str) -> String {
+pub fn set_model_default(yaml: &str, model: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(valid_model_id(model), "invalid model");
     let mut in_model = false;
+    let mut saw_model = false;
     let mut replaced = false;
     let mut out = String::new();
     for line in yaml.lines() {
         let trimmed = line.trim_start();
-        if trimmed == "model:" || trimmed.starts_with("model:") && trimmed.trim_end() == "model:" {
+        if is_top_level_model(line) {
             in_model = true;
+            saw_model = true;
             out.push_str(line);
             out.push('\n');
             continue;
@@ -322,18 +337,15 @@ pub fn set_model_default(yaml: &str, model: &str) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    if !replaced && yaml.contains("model:") {
-        // no default child; append after last line
-        if !out.ends_with("default: ") {
-            out.push_str("  default: ");
-            out.push_str(model);
-            out.push('\n');
-        }
-    }
-    if yaml.ends_with('\n') && !out.ends_with('\n') {
+    if !replaced {
+        anyhow::ensure!(saw_model, "config.yaml has no model block");
+        out.push_str("  default: ");
+        out.push_str(model);
         out.push('\n');
     }
-    out
+    let (_, default) = parse_model(&out);
+    anyhow::ensure!(default == model, "model default not applied");
+    Ok(out)
 }
 
 pub fn requests_for(size: &str) -> (&'static str, &'static str) {
@@ -376,8 +388,13 @@ mod tests {
         let yaml = "model:\n  provider: xai\n  default: grok-4.6\ndashboard:\n  enabled: true\n";
         assert_eq!(parse_model(yaml), ("xai".into(), "grok-4.6".into()));
         assert_eq!(llm_id("xai"), "xai-oauth");
-        let next = set_model_default(yaml, "grok-4");
+        let next = set_model_default(yaml, "grok-4").unwrap();
         assert_eq!(parse_model(&next), ("xai".into(), "grok-4".into()));
         assert!(next.contains("dashboard:"));
+        assert!(set_model_default(yaml, "grok-4\nfoo: bar").is_err());
+        assert!(set_model_default("dashboard:\n  enabled: true\n", "grok-4").is_err());
+        let nested = "other:\n  model:\n    default: sneaky\n";
+        assert_eq!(parse_model(nested), (String::new(), String::new()));
+        assert!(set_model_default(nested, "grok-4").is_err());
     }
 }
