@@ -31,14 +31,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::spaces::{
-    container_resources, default_settings, image_tag, is_hermes_gateway_sts, is_worker_sts, llm_id,
-    next_space_name, next_worker_name, openai_endpoint, openai_models_url, parse_model,
-    parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for, set_model_default,
-    set_openai_compat, set_subscription, size_fits, size_from_limits, space_config_name,
-    sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION,
-    CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
-    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
-    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
+    allowed_connect_addr, container_resources, default_settings, image_tag, is_hermes_gateway_sts,
+    is_worker_sts, llm_id, next_space_name, next_worker_name, openai_endpoint, openai_models_url,
+    parse_model, parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for,
+    set_model_default, set_openai_compat, set_subscription, size_fits, size_from_limits,
+    space_config_name, sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl,
+    BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM,
+    JOB_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM,
+    SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION,
+    WORKER_LABEL,
 };
 use crate::stats::{DEFAULT_STATS_IMAGE, STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -1542,9 +1543,31 @@ async fn http_json(url: &str) -> Option<Value> {
 async fn http_json_get(url: &str, api_key: Option<&str>) -> Option<Value> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()?;
+    http_json_send(&client, url, api_key).await
+}
+
+/// Probe a user-supplied OpenAI URL: pin the denylist-checked IP and refuse redirects.
+async fn http_json_get_openai(url: &str, api_key: Option<&str>) -> Option<Value> {
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_string();
+    let port = parsed.port_or_known_default()?;
+    let addr = allowed_connect_addr(&host, port)?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve(&host, addr)
+        .build()
+        .ok()?;
+    http_json_send(&client, url, api_key).await
+}
+
+async fn http_json_send(
+    client: &reqwest::Client,
+    url: &str,
+    api_key: Option<&str>,
+) -> Option<Value> {
     let mut req = client.get(url);
     if let Some(k) = api_key.filter(|s| !s.is_empty()) {
         req = req.bearer_auth(k);
@@ -1561,7 +1584,7 @@ async fn probe_openai_catalog(base_url: &str, api_key: Option<&str>) -> Vec<Stri
         return Vec::new();
     };
     let mut ids = Vec::new();
-    if let Some(v) = http_json_get(&url, api_key).await {
+    if let Some(v) = http_json_get_openai(&url, api_key).await {
         ids.extend(parse_model_ids(&v));
     }
     ids
@@ -2219,7 +2242,7 @@ async fn patch_model(app: &App, name: &str, body: &ModelBody) -> anyhow::Result<
         "invalid model"
     );
     anyhow::ensure!(name != SLICE0_NAME, "cannot patch Slice 0 gateway config");
-    let openai = body.provider.trim() == "custom:openai" || !body.base_url.trim().is_empty();
+    let openai = body.provider.trim() == "custom:openai";
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let item = sts_api.get(name).await?;

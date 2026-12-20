@@ -1,7 +1,7 @@
 //! Live Hermes spaces from StatefulSets in the operator namespace.
 
 use std::collections::BTreeMap;
-use std::net::{SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 
 use k8s_openapi::api::apps::v1::StatefulSet;
 use serde::{Deserialize, Serialize};
@@ -519,8 +519,11 @@ fn ipv4_denied(ip: std::net::Ipv4Addr) -> bool {
     {
         return true;
     }
-    // 10.0.0.0/8 is the usual cluster pod/service CIDR. LAN inference is 192.168/16.
-    ip.octets()[0] == 10
+    let o = ip.octets();
+    // Cluster CIDRs: 10/8, 172.16/12. LAN inference stays 192.168/16.
+    o[0] == 10
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 100 && (64..=127).contains(&o[1]))
 }
 
 fn ipv6_denied(ip: std::net::Ipv6Addr) -> bool {
@@ -528,8 +531,11 @@ fn ipv6_denied(ip: std::net::Ipv6Addr) -> bool {
         return true;
     }
     let o = ip.octets();
-    // fe80::/10 link-local (IPv4-mapped loopback is handled below).
+    // fe80::/10 link-local; fc00::/7 unique-local.
     if o[0] == 0xfe && o[1] & 0xc0 == 0x80 {
+        return true;
+    }
+    if o[0] & 0xfe == 0xfc {
         return true;
     }
     ip.to_ipv4_mapped().is_some_and(ipv4_denied)
@@ -545,20 +551,49 @@ fn domain_name_denied(d: &str) -> bool {
         || d == "metadata.google.internal"
 }
 
-fn resolved_denied(host: &str) -> bool {
-    let Ok(addrs) = (host, 0u16).to_socket_addrs() else {
-        return true;
+fn ip_denied(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => ipv4_denied(v),
+        IpAddr::V6(v) => ipv6_denied(v),
+    }
+}
+
+/// Resolve `host` and return one allowed connect address. Fail closed if lookup
+/// fails, yields nothing, or any A/AAAA is denied — the fetch pins this IP.
+pub fn allowed_connect_addr(host: &str, port: u16) -> Option<SocketAddr> {
+    if host.is_empty() || domain_name_denied(host) {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return if ip_denied(ip) {
+            None
+        } else {
+            Some(SocketAddr::new(ip, port))
+        };
+    }
+    let Ok(addrs) = (host, port).to_socket_addrs() else {
+        return None;
     };
+    let mut picked = None;
     let mut n = 0usize;
     for a in addrs {
         n += 1;
-        match a {
-            SocketAddr::V4(v) if ipv4_denied(*v.ip()) => return true,
-            SocketAddr::V6(v) if ipv6_denied(*v.ip()) => return true,
-            _ => {}
+        if ip_denied(a.ip()) {
+            return None;
+        }
+        if picked.is_none() {
+            picked = Some(a);
         }
     }
-    n == 0
+    if n == 0 {
+        None
+    } else {
+        picked
+    }
+}
+
+fn resolved_denied(host: &str) -> bool {
+    allowed_connect_addr(host, 0).is_none()
 }
 
 fn host_denied(host: url::Host<&str>) -> bool {
@@ -643,10 +678,12 @@ pub fn set_openai_compat(
     let base = openai_endpoint(base_url).ok_or_else(|| anyhow::anyhow!("invalid base_url"))?;
     let yaml = set_model_default(yaml, model)?;
     let yaml = set_model_provider(&yaml, "custom:openai")?;
-    let key = if api_key.trim().is_empty() {
+    let key = if !api_key.trim().is_empty() {
+        api_key.trim().to_string()
+    } else if parse_openai_base_url(&yaml) == base {
         parse_openai_api_key(&yaml)
     } else {
-        api_key.trim().to_string()
+        String::new()
     };
     anyhow::ensure!(valid_api_key(&key), "invalid api_key");
     let block = format!(
@@ -732,6 +769,10 @@ mod tests {
         assert!(!next.contains("name: billet"));
         assert!(openai_endpoint("http://192.168.3.10:18437/v1").is_some());
         assert!(openai_endpoint("http://10.96.0.1:80/v1").is_none());
+        assert!(openai_endpoint("http://172.16.0.1:80/v1").is_none());
+        assert!(openai_endpoint("http://[fc00::1]/v1").is_none());
+        assert!(allowed_connect_addr("192.168.3.10", 18437).is_some());
+        assert!(allowed_connect_addr("10.96.0.1", 80).is_none());
         assert!(openai_endpoint("https://user:pass@evil/v1").is_none());
         assert!(openai_endpoint("http://127.0.0.1:9/v1").is_none());
         assert!(openai_endpoint("http://[::1]/v1").is_none());
@@ -744,6 +785,13 @@ mod tests {
             openai_models_url("https://203.0.113.10/v1").as_deref(),
             Some("https://203.0.113.10/v1/models")
         );
+        let keyed =
+            set_openai_compat(yaml, "https://203.0.113.10/v1", "hermes3:8b", "sk-old").unwrap();
+        assert!(keyed.contains("sk-old"));
+        let moved = set_openai_compat(&keyed, "https://203.0.113.11/v1", "hermes3:8b", "").unwrap();
+        assert!(!moved.contains("sk-old"));
+        let same = set_openai_compat(&keyed, "https://203.0.113.10/v1", "hermes3:8b", "").unwrap();
+        assert!(same.contains("sk-old"));
         assert!(set_openai_compat(yaml, "http://localhost:18437/v1", "m", "").is_err());
         assert!(set_openai_compat(yaml, "https://203.0.113.10/v1", "bad\nid", "").is_err());
         let back = set_subscription(&next, "xai-oauth", "grok-4.6").unwrap();

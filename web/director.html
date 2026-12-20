@@ -1871,7 +1871,7 @@ document.body.addEventListener("input", (e) => {
   const url = e.target.closest("[data-openai-url]");
   if (url) { openaiForm.url = url.value; scheduleOpenaiProbe(); paintOpenai(); return; }
   const key = e.target.closest("[data-openai-key]");
-  if (key) { openaiForm.key = key.value; scheduleOpenaiProbe(); }
+  if (key) { openaiForm.key = key.value; return; }
 });
 document.body.addEventListener("change", (e) => {
   const def = e.target.closest("[data-default-space]");
