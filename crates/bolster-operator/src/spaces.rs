@@ -273,7 +273,19 @@ pub fn valid_model_id(s: &str) -> bool {
 }
 
 fn yaml_quoted(s: &str) -> String {
-    format!("\"{s}\"")
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Hermes `model.provider` / `model.default` from a top-level `model:` block.
@@ -526,6 +538,7 @@ fn ipv4_denied(ip: std::net::Ipv4Addr) -> bool {
         || o[0] == 10
         || (o[0] == 172 && (16..=31).contains(&o[1]))
         || (o[0] == 100 && (64..=127).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
 }
 
 fn ipv6_denied(ip: std::net::Ipv6Addr) -> bool {
@@ -715,6 +728,11 @@ mod tests {
     use super::*;
 
     #[test]
+    fn yaml_quoted_escapes_quotes_and_backslashes() {
+        assert_eq!(yaml_quoted(r#"a"b\c"#), r#""a\"b\\c""#);
+    }
+
+    #[test]
     fn size_classes_match_templates() {
         assert_eq!(size_from_limits("1", "2Gi"), "small");
         assert_eq!(size_from_limits("2", "4Gi"), "medium");
@@ -778,6 +796,7 @@ mod tests {
         assert!(openai_endpoint("http://172.16.0.1:80/v1").is_none());
         assert!(openai_endpoint("http://[fc00::1]/v1").is_none());
         assert!(openai_endpoint("http://0.0.0.1/v1").is_none());
+        assert!(openai_endpoint("http://192.0.0.1/v1").is_none());
         assert!(openai_endpoint("http://[64:ff9b::1]/v1").is_none());
         assert!(allowed_connect_addr("192.168.3.10", 18437).is_some());
         assert!(allowed_connect_addr("10.96.0.1", 80).is_none());
