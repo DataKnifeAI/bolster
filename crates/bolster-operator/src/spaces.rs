@@ -706,7 +706,10 @@ pub fn set_openai_compat(
     };
     anyhow::ensure!(valid_api_key(&key), "invalid api_key");
     let block = format!(
-        "custom_providers:\n  - name: openai\n    base_url: \"{base}\"\n    api_key: \"{key}\"\n    models:\n      \"{model}\":\n        context_length: 65536\n"
+        "custom_providers:\n  - name: openai\n    base_url: {}\n    api_key: {}\n    models:\n      {}:\n        context_length: 65536\n",
+        yaml_quoted(&base),
+        yaml_quoted(&key),
+        yaml_quoted(model),
     );
     let out = replace_top_level_block(&yaml, "custom_providers:", &block);
     anyhow::ensure!(parse_openai_base_url(&out) == base, "base_url not applied");
