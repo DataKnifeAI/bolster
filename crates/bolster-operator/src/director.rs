@@ -1033,15 +1033,45 @@ fn clone_sts(
     Ok(serde_json::from_value(v)?)
 }
 
-fn inject_stats_sidecar(sts: &mut Value, image: &str) {
-    let spec = &mut sts["spec"]["template"]["spec"];
-    let has_data = spec["volumes"]
-        .as_array()
-        .map(|vs| vs.iter().any(|v| v["name"].as_str() == Some("data")))
+fn json_named_data(arr: Option<&Vec<Value>>) -> bool {
+    arr.map(|vs| {
+        vs.iter().any(|v| {
+            v["name"].as_str() == Some("data") || v["metadata"]["name"].as_str() == Some("data")
+        })
+    })
+    .unwrap_or(false)
+}
+
+fn json_has_data_volume(sts: &Value) -> bool {
+    json_named_data(sts["spec"]["template"]["spec"]["volumes"].as_array())
+        || json_named_data(sts["spec"]["volumeClaimTemplates"].as_array())
+}
+
+fn sts_has_data_volume(item: &StatefulSet) -> bool {
+    let in_vols = item
+        .spec
+        .as_ref()
+        .and_then(|s| s.template.spec.as_ref())
+        .and_then(|p| p.volumes.as_ref())
+        .map(|vs| vs.iter().any(|v| v.name == "data"))
         .unwrap_or(false);
-    if !has_data {
+    let in_vct = item
+        .spec
+        .as_ref()
+        .and_then(|s| s.volume_claim_templates.as_ref())
+        .map(|vs| {
+            vs.iter()
+                .any(|v| v.metadata.name.as_deref() == Some("data"))
+        })
+        .unwrap_or(false);
+    in_vols || in_vct
+}
+
+fn inject_stats_sidecar(sts: &mut Value, image: &str) {
+    if !json_has_data_volume(sts) {
         return;
     }
+    let spec = &mut sts["spec"]["template"]["spec"];
     {
         let Some(arr) = spec["containers"].as_array_mut() else {
             return;
@@ -1773,14 +1803,7 @@ async fn ensure_space_stats(app: &App) {
         let has_stats = tpl
             .map(|p| p.containers.iter().any(|c| c.name == STATS_CONTAINER))
             .unwrap_or(false);
-        let has_data = tpl
-            .map(|p| {
-                p.volumes
-                    .as_ref()
-                    .map(|vs| vs.iter().any(|v| v.name == "data"))
-                    .unwrap_or(false)
-            })
-            .unwrap_or(false);
+        let has_data = sts_has_data_volume(&item);
         if !has_stats && has_data {
             let patch = json!({
                 "spec": {
@@ -3162,6 +3185,10 @@ mod tests {
     }
 
     fn gateway_sts_json(volumes: Value) -> StatefulSet {
+        gateway_sts_json_with_claims(volumes, json!([]))
+    }
+
+    fn gateway_sts_json_with_claims(volumes: Value, claims: Value) -> StatefulSet {
         serde_json::from_value(json!({
             "apiVersion": "apps/v1",
             "kind": "StatefulSet",
@@ -3180,7 +3207,8 @@ mod tests {
                         "containers": [{ "name": "hermes", "image": "x" }],
                         "volumes": volumes
                     }
-                }
+                },
+                "volumeClaimTemplates": claims
             }
         }))
         .unwrap()
@@ -3208,6 +3236,33 @@ mod tests {
             .map(|c| c["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["hermes"]);
+    }
+
+    #[test]
+    fn inject_stats_sidecar_from_volume_claim_template() {
+        let src = gateway_sts_json_with_claims(
+            json!([{
+                "name": "config",
+                "configMap": { "name": GATEWAY_CONFIG_CM }
+            }]),
+            json!([{
+                "metadata": { "name": "data" },
+                "spec": {
+                    "accessModes": ["ReadWriteMany"],
+                    "storageClassName": "nfs-client",
+                    "resources": { "requests": { "storage": "20Gi" } }
+                }
+            }]),
+        );
+        let cloned = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config", "img").unwrap();
+        let v = serde_json::to_value(&cloned).unwrap();
+        let names: Vec<_> = v["spec"]["template"]["spec"]["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["hermes", "stats"]);
     }
 
     #[test]
