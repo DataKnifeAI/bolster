@@ -1035,6 +1035,13 @@ fn clone_sts(
 
 fn inject_stats_sidecar(sts: &mut Value, image: &str) {
     let spec = &mut sts["spec"]["template"]["spec"];
+    let has_data = spec["volumes"]
+        .as_array()
+        .map(|vs| vs.iter().any(|v| v["name"].as_str() == Some("data")))
+        .unwrap_or(false);
+    if !has_data {
+        return;
+    }
     {
         let Some(arr) = spec["containers"].as_array_mut() else {
             return;
@@ -1636,8 +1643,14 @@ async fn merge_sidecar_stats(
         Ok(list) => list.items,
         Err(_) => return,
     };
-    let mut totals: std::collections::BTreeMap<String, (u64, u64, u64, u64)> =
-        std::collections::BTreeMap::new();
+    let http = match reqwest::Client::builder()
+        .timeout(Duration::from_millis(400))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let mut names = Vec::new();
     for item in list {
         if !is_hermes_gateway_sts(&item) && !is_worker_sts(&item) {
             continue;
@@ -1648,20 +1661,36 @@ async fn merge_sidecar_stats(
         if name == SLICE0_NAME || !dns_label(name) {
             continue;
         }
-        if let Some(stats) = fetch_sidecar_stats(ns, name).await {
-            totals.insert(name.to_string(), stats);
+        names.push(name.to_string());
+    }
+    let ns = ns.to_string();
+    let mut set = tokio::task::JoinSet::new();
+    for name in names {
+        let http = http.clone();
+        let ns = ns.clone();
+        set.spawn(async move {
+            fetch_sidecar_stats(&http, &ns, &name)
+                .await
+                .map(|s| (name, s))
+        });
+    }
+    let mut totals: std::collections::BTreeMap<String, (u64, u64, u64, u64)> =
+        std::collections::BTreeMap::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok(Some((name, stats))) = joined {
+            totals.insert(name, stats);
         }
     }
     apply_disk_net_totals(app, usage, totals, Instant::now());
 }
 
-async fn fetch_sidecar_stats(ns: &str, name: &str) -> Option<(u64, u64, u64, u64)> {
+async fn fetch_sidecar_stats(
+    http: &reqwest::Client,
+    ns: &str,
+    name: &str,
+) -> Option<(u64, u64, u64, u64)> {
     let url = format!("http://{name}.{ns}.svc:{STATS_PORT}/stats");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_millis(400))
-        .build()
-        .ok()?;
-    let v: Value = client.get(url).send().await.ok()?.json().await.ok()?;
+    let v: Value = http.get(url).send().await.ok()?.json().await.ok()?;
     Some((
         json_u64(v.get("diskUsed")),
         json_u64(v.get("diskCap")),
@@ -1740,13 +1769,19 @@ async fn ensure_space_stats(app: &App) {
         if name == SLICE0_NAME || !dns_label(&name) {
             continue;
         }
-        let has_stats = item
-            .spec
-            .as_ref()
-            .and_then(|s| s.template.spec.as_ref())
+        let tpl = item.spec.as_ref().and_then(|s| s.template.spec.as_ref());
+        let has_stats = tpl
             .map(|p| p.containers.iter().any(|c| c.name == STATS_CONTAINER))
             .unwrap_or(false);
-        if !has_stats {
+        let has_data = tpl
+            .map(|p| {
+                p.volumes
+                    .as_ref()
+                    .map(|vs| vs.iter().any(|v| v.name == "data"))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if !has_stats && has_data {
             let patch = json!({
                 "spec": {
                     "template": {
@@ -3012,6 +3047,9 @@ mod tests {
                         "volumes": [{
                             "name": "config",
                             "configMap": { "name": GATEWAY_CONFIG_CM }
+                        }, {
+                            "name": "data",
+                            "persistentVolumeClaim": { "claimName": "data" }
                         }]
                     }
                 }
@@ -3077,6 +3115,9 @@ mod tests {
                         "volumes": [{
                             "name": "config",
                             "configMap": { "name": GATEWAY_CONFIG_CM }
+                        }, {
+                            "name": "data",
+                            "persistentVolumeClaim": { "claimName": "data" }
                         }]
                     }
                 }
@@ -3150,6 +3191,23 @@ mod tests {
         let src = gateway_sts_json(json!([]));
         let err = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config", "img").unwrap_err();
         assert!(err.to_string().contains("no ConfigMap volume"));
+    }
+
+    #[test]
+    fn inject_stats_sidecar_skips_without_data_volume() {
+        let src = gateway_sts_json(json!([{
+            "name": "config",
+            "configMap": { "name": GATEWAY_CONFIG_CM }
+        }]));
+        let cloned = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config", "img").unwrap();
+        let v = serde_json::to_value(&cloned).unwrap();
+        let names: Vec<_> = v["spec"]["template"]["spec"]["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["hermes"]);
     }
 
     #[test]
