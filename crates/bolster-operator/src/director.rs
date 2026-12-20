@@ -39,6 +39,7 @@ use crate::spaces::{
     SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION,
     WORKER_LABEL,
 };
+use crate::stats::{DEFAULT_STATS_IMAGE, STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
 const HTML: &str = include_str!("../../../web/director.html");
 const FIELD_MANAGER: &str = "bolster-operator";
@@ -219,6 +220,7 @@ pub async fn run() -> anyhow::Result<()> {
             tracing::warn!(error = %err, "director ensure failed; serving anyway");
         }
         ensure_extra_spaces_oidc(&app).await;
+        ensure_space_stats(&app).await;
         let bg = app.clone();
         tokio::spawn(async move {
             loop {
@@ -227,6 +229,7 @@ pub async fn run() -> anyhow::Result<()> {
                     tracing::warn!(error = %err, "director ensure retry failed");
                 }
                 ensure_extra_spaces_oidc(&bg).await;
+                ensure_space_stats(&bg).await;
             }
         });
     } else {
@@ -924,7 +927,14 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         .get(size)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("unknown size {size}"))?;
-    let mut body = clone_sts(&gateway, &app.namespace, &name, &app.owner, &cm_name)?;
+    let mut body = clone_sts(
+        &gateway,
+        &app.namespace,
+        &name,
+        &app.owner,
+        &cm_name,
+        &stats_image(app).await,
+    )?;
     let (_, _, cname) = container_resources(&body);
     let mut v = serde_json::to_value(&body)?;
     stamp_size(&mut v, size, &tpl, &cname);
@@ -980,14 +990,12 @@ fn stamp_size(v: &mut Value, size: &str, tpl: &SizeTpl, cname: &str) {
     let Some(arr) = v["spec"]["template"]["spec"]["containers"].as_array_mut() else {
         return;
     };
-    let idx = arr
-        .iter()
-        .position(|c| c["name"].as_str() == Some(cname))
-        .unwrap_or(0);
+    let Some(idx) = arr.iter().position(|c| c["name"].as_str() == Some(cname)) else {
+        return;
+    };
     let Some(c) = arr.get_mut(idx) else {
         return;
     };
-    c["name"] = json!(cname);
     c["resources"] = json!({
         "limits": { "cpu": tpl.cpu, "memory": tpl.mem },
         "requests": { "cpu": req_cpu, "memory": req_mem }
@@ -1000,6 +1008,7 @@ fn clone_sts(
     name: &str,
     owner: &str,
     config_cm: &str,
+    stats_image: &str,
 ) -> anyhow::Result<StatefulSet> {
     let mut v = serde_json::to_value(src)?;
     v["metadata"] = json!({
@@ -1020,7 +1029,74 @@ fn clone_sts(
     v["spec"]["selector"]["matchLabels"][SPACE_LABEL] = json!(name);
     v["spec"]["template"]["metadata"]["labels"][SPACE_LABEL] = json!(name);
     pin_config_volume(&mut v, config_cm)?;
+    inject_stats_sidecar(&mut v, stats_image);
     Ok(serde_json::from_value(v)?)
+}
+
+fn inject_stats_sidecar(sts: &mut Value, image: &str) {
+    let spec = &mut sts["spec"]["template"]["spec"];
+    {
+        let Some(arr) = spec["containers"].as_array_mut() else {
+            return;
+        };
+        if arr
+            .iter()
+            .any(|c| c["name"].as_str() == Some(STATS_CONTAINER))
+        {
+            return;
+        }
+        arr.push(stats_container(image));
+    }
+    let secrets = spec
+        .as_object_mut()
+        .map(|o| o.entry("imagePullSecrets").or_insert_with(|| json!([])));
+    if let Some(Value::Array(s)) = secrets {
+        if !s
+            .iter()
+            .any(|e| e["name"].as_str() == Some(STATS_PULL_SECRET))
+        {
+            s.push(json!({ "name": STATS_PULL_SECRET }));
+        }
+    }
+}
+
+fn stats_container(image: &str) -> Value {
+    json!({
+        "name": STATS_CONTAINER,
+        "image": image,
+        "imagePullPolicy": "IfNotPresent",
+        "args": ["stats"],
+        "ports": [{
+            "name": "stats",
+            "containerPort": STATS_PORT,
+            "protocol": "TCP",
+        }],
+        "env": [{ "name": "BOLSTER_STATS_DIR", "value": "/opt/data" }],
+        "resources": {
+            "requests": { "cpu": "10m", "memory": "16Mi" },
+            "limits": { "cpu": "50m", "memory": "32Mi" }
+        },
+        "securityContext": {
+            "allowPrivilegeEscalation": false,
+            "readOnlyRootFilesystem": true,
+            "runAsNonRoot": true,
+            "runAsUser": 65532,
+            "runAsGroup": 65532,
+            "capabilities": { "drop": ["ALL"] }
+        },
+        "volumeMounts": [{
+            "name": "data",
+            "mountPath": "/opt/data",
+            "readOnly": true
+        }]
+    })
+}
+
+fn stats_service_ports() -> Value {
+    json!([
+        { "name": "webapp", "port": 9120, "targetPort": "webapp" },
+        { "name": "stats", "port": STATS_PORT, "targetPort": "stats" }
+    ])
 }
 
 fn pin_config_volume(sts: &mut Value, config_cm: &str) -> anyhow::Result<()> {
@@ -1070,9 +1146,17 @@ fn clone_worker_sts(
     name: &str,
     owner: &str,
     config_cm: &str,
+    stats_image: &str,
     body: &WorkerBody,
 ) -> anyhow::Result<StatefulSet> {
-    let mut sts = serde_json::to_value(clone_sts(src, namespace, name, owner, config_cm)?)?;
+    let mut sts = serde_json::to_value(clone_sts(
+        src,
+        namespace,
+        name,
+        owner,
+        config_cm,
+        stats_image,
+    )?)?;
     relabel_worker(
         &mut sts,
         name,
@@ -1118,11 +1202,7 @@ fn worker_service(namespace: &str, name: &str) -> Value {
                 "app.kubernetes.io/name": GATEWAY_APP,
                 WORKER_LABEL: name,
             },
-            "ports": [{
-                "name": "webapp",
-                "port": 9120,
-                "targetPort": "webapp",
-            }]
+            "ports": stats_service_ports(),
         }
     })
 }
@@ -1534,83 +1614,63 @@ async fn load_usage(
     ns: &str,
 ) -> std::collections::BTreeMap<String, UsageView> {
     let mut usage = load_pod_usage(client, ns).await;
-    merge_kubelet(app, client, ns, &mut usage).await;
+    merge_sidecar_stats(app, client, ns, &mut usage).await;
     usage
 }
 
-async fn merge_kubelet(
+fn dns_label(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 63 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+async fn merge_sidecar_stats(
     app: &App,
     client: &Client,
     ns: &str,
     usage: &mut std::collections::BTreeMap<String, UsageView>,
 ) {
-    let pods: Api<Pod> = Api::namespaced(client.clone(), ns);
-    let list = match pods.list(&ListParams::default()).await {
+    if !dns_label(ns) {
+        return;
+    }
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), ns);
+    let list = match sts_api.list(&ListParams::default()).await {
         Ok(list) => list.items,
         Err(_) => return,
     };
-    let mut nodes = std::collections::BTreeSet::new();
-    for p in &list {
-        if let Some(n) = p.spec.as_ref().and_then(|s| s.node_name.as_deref()) {
-            if n.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
-            {
-                nodes.insert(n.to_string());
-            }
-        }
-    }
     let mut totals: std::collections::BTreeMap<String, (u64, u64, u64, u64)> =
         std::collections::BTreeMap::new();
-    for node in nodes {
-        let path = format!("/api/v1/nodes/{node}/proxy/stats/summary");
-        let Ok(req) = http::Request::get(&path).body(Vec::new()) else {
-            continue;
-        };
-        let Ok(summary) = client.request::<Value>(req).await else {
-            continue;
-        };
-        accumulate_kubelet(ns, &summary, &mut totals);
-    }
-    let now = Instant::now();
-    apply_kubelet_totals(app, usage, totals, now);
-}
-
-fn accumulate_kubelet(
-    ns: &str,
-    summary: &Value,
-    totals: &mut std::collections::BTreeMap<String, (u64, u64, u64, u64)>,
-) {
-    let Some(pods) = summary.get("pods").and_then(|p| p.as_array()) else {
-        return;
-    };
-    for pod in pods {
-        let pns = pod
-            .pointer("/podRef/namespace")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if pns != ns {
+    for item in list {
+        if !is_hermes_gateway_sts(&item) && !is_worker_sts(&item) {
             continue;
         }
-        let pname = pod
-            .pointer("/podRef/name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let sts = sts_name_from_pod(pname);
-        if sts.is_empty() {
+        let Some(name) = item.metadata.name.as_deref() else {
+            continue;
+        };
+        if name == SLICE0_NAME || !dns_label(name) {
             continue;
         }
-        let (used, cap) = data_volume_bytes(pod);
-        let rx = json_u64(pod.pointer("/network/rxBytes"));
-        let tx = json_u64(pod.pointer("/network/txBytes"));
-        let e = totals.entry(sts.to_string()).or_insert((0, 0, 0, 0));
-        e.0 = e.0.saturating_add(used);
-        e.1 = e.1.saturating_add(cap);
-        e.2 = e.2.saturating_add(rx);
-        e.3 = e.3.saturating_add(tx);
+        if let Some(stats) = fetch_sidecar_stats(ns, name).await {
+            totals.insert(name.to_string(), stats);
+        }
     }
+    apply_disk_net_totals(app, usage, totals, Instant::now());
 }
 
-fn apply_kubelet_totals(
+async fn fetch_sidecar_stats(ns: &str, name: &str) -> Option<(u64, u64, u64, u64)> {
+    let url = format!("http://{name}.{ns}.svc:{STATS_PORT}/stats");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(400))
+        .build()
+        .ok()?;
+    let v: Value = client.get(url).send().await.ok()?.json().await.ok()?;
+    Some((
+        json_u64(v.get("diskUsed")),
+        json_u64(v.get("diskCap")),
+        json_u64(v.get("rxBytes")),
+        json_u64(v.get("txBytes")),
+    ))
+}
+
+fn apply_disk_net_totals(
     app: &App,
     usage: &mut std::collections::BTreeMap<String, UsageView>,
     totals: std::collections::BTreeMap<String, (u64, u64, u64, u64)>,
@@ -1626,25 +1686,98 @@ fn apply_kubelet_totals(
     }
 }
 
-fn data_volume_bytes(pod: &Value) -> (u64, u64) {
-    let Some(vols) = pod.get("volume").and_then(|v| v.as_array()) else {
-        return (0, 0);
-    };
-    for v in vols {
-        if v.get("name").and_then(|n| n.as_str()) != Some("data") {
-            continue;
-        }
-        return (
-            json_u64(v.get("usedBytes")),
-            json_u64(v.get("capacityBytes")),
-        );
-    }
-    (0, 0)
-}
-
 fn json_u64(v: Option<&Value>) -> u64 {
     v.and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f as u64)))
         .unwrap_or(0)
+}
+
+async fn stats_image(app: &App) -> String {
+    if let Ok(img) = std::env::var("BOLSTER_STATS_IMAGE") {
+        if !img.is_empty() {
+            return img;
+        }
+    }
+    if let (Some(client), Ok(pod_name)) = (&app.client, std::env::var("HOSTNAME")) {
+        if dns_label(&pod_name) {
+            let pods: Api<Pod> = Api::namespaced(client.clone(), &app.namespace);
+            if let Ok(p) = pods.get(&pod_name).await {
+                if let Some(img) = p.spec.and_then(|s| {
+                    s.containers
+                        .into_iter()
+                        .find(|c| c.name == "operator")
+                        .and_then(|c| c.image)
+                }) {
+                    return img;
+                }
+            }
+        }
+    }
+    DEFAULT_STATS_IMAGE.into()
+}
+
+async fn ensure_space_stats(app: &App) {
+    let Some(client) = &app.client else {
+        return;
+    };
+    let image = stats_image(app).await;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let svc_api: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
+    let list = match sts_api.list(&ListParams::default()).await {
+        Ok(list) => list.items,
+        Err(err) => {
+            tracing::warn!(error = %err, "list STS for stats sidecar failed");
+            return;
+        }
+    };
+    let pp = PatchParams::default();
+    for item in list {
+        if !is_hermes_gateway_sts(&item) && !is_worker_sts(&item) {
+            continue;
+        }
+        let Some(name) = item.metadata.name.clone() else {
+            continue;
+        };
+        if name == SLICE0_NAME || !dns_label(&name) {
+            continue;
+        }
+        let has_stats = item
+            .spec
+            .as_ref()
+            .and_then(|s| s.template.spec.as_ref())
+            .map(|p| p.containers.iter().any(|c| c.name == STATS_CONTAINER))
+            .unwrap_or(false);
+        if !has_stats {
+            let patch = json!({
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [stats_container(&image)],
+                            "imagePullSecrets": [{ "name": STATS_PULL_SECRET }]
+                        }
+                    }
+                }
+            });
+            if let Err(err) = sts_api.patch(&name, &pp, &Patch::Strategic(patch)).await {
+                tracing::warn!(sts = %name, error = %err, "stats sidecar patch failed");
+            }
+        }
+        if let Ok(svc) = svc_api.get(&name).await {
+            let has_port = svc
+                .spec
+                .as_ref()
+                .and_then(|s| s.ports.as_ref())
+                .map(|ps| ps.iter().any(|p| p.name.as_deref() == Some("stats")))
+                .unwrap_or(false);
+            if !has_port {
+                let patch = json!({
+                    "spec": { "ports": stats_service_ports() }
+                });
+                if let Err(err) = svc_api.patch(&name, &pp, &Patch::Strategic(patch)).await {
+                    tracing::warn!(svc = %name, error = %err, "stats port patch failed");
+                }
+            }
+        }
+    }
 }
 
 fn format_bytes(n: u64) -> String {
@@ -1847,6 +1980,7 @@ async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<Worke
         &name,
         &app.owner,
         &cm_name,
+        &stats_image(app).await,
         &stamp,
     )?;
     let mut v = serde_json::to_value(&body_sts)?;
@@ -2237,11 +2371,7 @@ fn space_service(namespace: &str, name: &str) -> Value {
                 "app.kubernetes.io/name": GATEWAY_APP,
                 SPACE_LABEL: name,
             },
-            "ports": [{
-                "name": "webapp",
-                "port": 9120,
-                "targetPort": "webapp",
-            }]
+            "ports": stats_service_ports(),
         }
     })
 }
@@ -2704,28 +2834,9 @@ mod tests {
     }
 
     #[test]
-    fn kubelet_disk_and_net_from_summary() {
-        let summary = serde_json::json!({
-            "pods": [{
-                "podRef": {"name": "space-1-0", "namespace": "hermes"},
-                "network": {"rxBytes": 11118090, "txBytes": 3574796},
-                "volume": [
-                    {"name": "ephemeral", "usedBytes": 884736, "capacityBytes": 82085269504u64},
-                    {"name": "data", "usedBytes": 28311552, "capacityBytes": 10737418240u64}
-                ]
-            }, {
-                "podRef": {"name": "other-0", "namespace": "kube-system"},
-                "network": {"rxBytes": 9, "txBytes": 9},
-                "volume": [{"name": "data", "usedBytes": 1, "capacityBytes": 1}]
-            }]
-        });
+    fn sidecar_disk_and_net_from_totals() {
         let mut totals = std::collections::BTreeMap::new();
-        accumulate_kubelet("hermes", &summary, &mut totals);
-        assert_eq!(
-            totals.get("space-1"),
-            Some(&(28311552, 10737418240, 11118090, 3574796))
-        );
-        assert!(!totals.contains_key("other"));
+        totals.insert("space-1".into(), (28311552, 10737418240, 11118090, 3574796));
         assert_eq!(format_bytes(28311552), "27Mi");
         assert_eq!(format_mbps(0.079), "0.08 Mbps");
         let app = App {
@@ -2740,7 +2851,7 @@ mod tests {
         };
         let mut usage = std::collections::BTreeMap::new();
         let t0 = Instant::now();
-        apply_kubelet_totals(&app, &mut usage, totals.clone(), t0);
+        apply_disk_net_totals(&app, &mut usage, totals.clone(), t0);
         assert_eq!(usage["space-1"].disk.as_deref(), Some("27Mi"));
         assert_eq!(usage["space-1"].disk_pct, Some(0));
         assert!(usage["space-1"].net.is_none());
@@ -2750,7 +2861,7 @@ mod tests {
             e.2 += 14618;
             e.3 += 5034;
         }
-        apply_kubelet_totals(&app, &mut usage, later, t1);
+        apply_disk_net_totals(&app, &mut usage, later, t1);
         assert_eq!(usage["space-1"].net.as_deref(), Some("0.08 Mbps"));
         assert_eq!(usage["space-1"].net_pct, Some(0));
         let t2 = t1 + Duration::from_secs(2);
@@ -2759,7 +2870,7 @@ mod tests {
             "space-1".into(),
             (28311552, 10737418240, 1000, 3574796 + 5034 + 25000),
         );
-        apply_kubelet_totals(&app, &mut usage, wrap, t2);
+        apply_disk_net_totals(&app, &mut usage, wrap, t2);
         assert_eq!(usage["space-1"].net.as_deref(), Some("0.10 Mbps"));
     }
 
@@ -2794,6 +2905,14 @@ mod tests {
             svc["spec"]["selector"]["app.kubernetes.io/name"],
             GATEWAY_APP
         );
+        assert_eq!(svc["spec"]["ports"][1]["name"], "stats");
+        assert_eq!(svc["spec"]["ports"][1]["port"], STATS_PORT);
+        assert_eq!(svc["spec"]["ports"][0]["port"], 9120);
+        let np = include_str!("../../../deploy/nprd-apps/networkpolicy.yaml");
+        assert!(np.contains("port: 9121"));
+        assert!(np.contains("app.kubernetes.io/name: bolster-operator"));
+        assert!(np.contains("kubernetes.io/metadata.name: hermes"));
+        assert!(!np.contains("port: 10250"));
         let ing = space_ingress("hermes", "space-1", "abcde.hermes.dataknife.net");
         assert_eq!(ing["spec"]["tls"][0]["secretName"], SPACE_TLS_SECRET);
         assert!(!ing.to_string().to_ascii_lowercase().contains("friday"));
@@ -2899,7 +3018,7 @@ mod tests {
             }
         }))
         .unwrap();
-        let cloned = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config").unwrap();
+        let cloned = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config", "img").unwrap();
         let mut v = serde_json::to_value(&cloned).unwrap();
         assert_eq!(
             v["spec"]["template"]["spec"]["volumes"][0]["configMap"]["name"],
@@ -2922,6 +3041,18 @@ mod tests {
         assert_eq!(
             v["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"],
             "2Gi"
+        );
+        assert_eq!(
+            v["spec"]["template"]["spec"]["containers"][1]["name"],
+            STATS_CONTAINER
+        );
+        assert_eq!(
+            v["spec"]["template"]["spec"]["containers"][1]["args"][0],
+            "stats"
+        );
+        assert_eq!(
+            v["spec"]["template"]["spec"]["containers"][0]["name"],
+            "hermes"
         );
     }
 
@@ -2958,6 +3089,7 @@ mod tests {
             "worker-1",
             "lee",
             "worker-1-config",
+            "img",
             &WorkerBody {
                 klass: "tang".into(),
                 job: "board".into(),
@@ -3016,14 +3148,14 @@ mod tests {
     #[test]
     fn clone_sts_fails_when_config_volume_missing() {
         let src = gateway_sts_json(json!([]));
-        let err = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config").unwrap_err();
+        let err = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config", "img").unwrap_err();
         assert!(err.to_string().contains("no ConfigMap volume"));
     }
 
     #[test]
     fn clone_sts_does_not_rewrite_emptydir_named_config() {
         let src = gateway_sts_json(json!([{ "name": "config", "emptyDir": {} }]));
-        let err = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config").unwrap_err();
+        let err = clone_sts(&src, "hermes", "space-1", "lee", "space-1-config", "img").unwrap_err();
         assert!(err.to_string().contains("no ConfigMap volume"));
     }
 
@@ -3070,10 +3202,9 @@ mod tests {
         assert!(rbac.contains("metrics.k8s.io"));
         assert!(rbac.contains("cert-manager.io"));
         assert!(rbac.contains("certificates"));
-        assert!(rbac.contains("kind: ClusterRole"));
-        assert!(rbac.contains("nodes/proxy"));
-        assert!(!rbac.contains("\"nodes\""));
-        assert!(rbac.contains("bolster-operator-nodes"));
+        assert!(!rbac.contains("kind: ClusterRole"));
+        assert!(!rbac.contains("nodes/proxy"));
+        assert!(!rbac.contains("bolster-operator-nodes"));
         assert!(!rbac.contains("resources: [\"secrets\"]"));
     }
 

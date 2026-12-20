@@ -32,4 +32,3 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 kube = { version = "0.98", default-features = true, features = ["client"] }
 k8s-openapi = { version = "0.24", features = ["v1_32"] }
 axum = "0.8"
-http = "1"

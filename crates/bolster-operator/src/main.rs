@@ -10,6 +10,7 @@ use bolster_crd::{API_GROUP, API_VERSION};
 mod authentik;
 mod director;
 mod spaces;
+mod stats;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -27,6 +28,9 @@ async fn main() -> anyhow::Result<()> {
         }
         Some("director-ensure") => {
             director::ensure_once().await?;
+        }
+        Some("stats") => {
+            stats::run().await?;
         }
         Some(other) => anyhow::bail!("unknown command {other}"),
         None => {

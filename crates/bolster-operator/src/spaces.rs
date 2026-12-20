@@ -153,11 +153,16 @@ pub fn container_resources(sts: &StatefulSet) -> (String, String, String) {
 }
 
 pub fn image_tag(sts: &StatefulSet) -> String {
-    let image = sts
+    let containers = sts
         .spec
         .as_ref()
         .and_then(|s| s.template.spec.as_ref())
-        .and_then(|p| p.containers.first())
+        .map(|p| p.containers.as_slice())
+        .unwrap_or(&[]);
+    let image = containers
+        .iter()
+        .find(|c| c.name == "hermes")
+        .or_else(|| containers.first())
         .map(|c| c.image.clone().unwrap_or_default())
         .unwrap_or_default();
     image

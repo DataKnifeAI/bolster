@@ -62,10 +62,10 @@ deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.
 Models attach is Hermes Web on that space; director reads `model.provider` /
 `model.default` from `{name}-config` and can PUT the default. Usage CPU/memory come from metrics-server (`metrics.k8s.io`). Disk used is
-kubelet volume `data` (`GET …/nodes/{node}/proxy/stats/summary`); network is
-rx+tx byte delta against a 1 Gbps chrome cap. Process list is not available
-yet. Operator needs ClusterRole `bolster-operator-nodes` (`nodes/proxy` get;
-`nodes/stats` 404s on nprd-apps). TLS expiry is `MM/DD/YY`. Spaces and Audit
+the space `stats` sidecar (`statvfs` on `/opt/data`); network is
+`/proc/net/dev` rx+tx delta against a 1 Gbps chrome cap. Director scrapes
+`http://{name}.{ns}.svc:9121/stats` (not Ingress, not `nodes/proxy`).
+Process list is not available yet. TLS expiry is `MM/DD/YY`. Spaces and Audit
 names are the 5-hex hash. Fleet workers are
 StatefulSets labeled `bolster.dataknife.ai/worker` (no Ingress, no Authentik).
 
