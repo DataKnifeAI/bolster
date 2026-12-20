@@ -269,7 +269,7 @@
     margin-top: 28px; border: 1px solid var(--border); border-radius: var(--radius);
     background: var(--card); padding: 16px 18px; display: grid; gap: 12px;
   }
-  .panel h3, .prov h3 {
+  .panel h3, .prov h3, .wrap h3 {
     margin: 0; font-family: var(--display); font-weight: 400;
     font-size: 16px; letter-spacing: 0.06em; text-transform: uppercase;
   }
@@ -345,6 +345,10 @@
     color: var(--midground);
   }
   .tag.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+  .remote-form { display: grid; gap: 12px; max-width: 640px; margin-top: 4px; }
+  .probe { margin: 0; font: 12px/1.4 var(--mono); color: var(--muted); }
+  .probe.ok { color: var(--ok); }
+  .probe.bad { color: var(--danger); }
   .modal {
     position: fixed; inset: 0; background: var(--scrim); display: none;
     align-items: center; justify-content: center; z-index: 8; padding: 24px;
@@ -617,6 +621,8 @@ async function loadSpaces() {
   await loadWorkers();
 }
 let selected = "";
+let openaiForm = { space: "", url: "", key: "", mid: "", catalog: [], probe: "" };
+let openaiTimer = 0;
 let auditFilter = "all";
 let auditTplOpen = false;
 let auditPick = "";
@@ -978,6 +984,127 @@ function setDefault(spaceName, model) {
   }).then(data => { applySpaces(data); toast("default model · " + model); render(); })
     .catch(err => toast(String(err.message || err)));
 }
+function pinSubscription(spaceName, providerId) {
+  const s = spaces.find(x => x.name === spaceName);
+  const p = provider(providerId);
+  if (!s || !p) return;
+  if (s.name === "gateway") { toast("cannot patch Slice 0 gateway config"); return; }
+  const model = (s.llm.id === p.id && s.llm.model) ? s.llm.model : (p.id === "xai-oauth" ? "grok-4.6" : s.llm.model);
+  if (!model) { attach(spaceName, providerId); return; }
+  apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/model", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model, provider: p.id }),
+  }).then(data => { applySpaces(data); openaiForm.space = ""; toast("default · " + p.title + " · " + model); render(); })
+    .catch(err => toast(String(err.message || err)));
+}
+function openaiPin(id) {
+  return id === "custom:openai" || id === "custom:billet" || id === "custom:remote";
+}
+function reachableUrl(raw) {
+  try {
+    const u = new URL(String(raw || "").trim());
+    return (u.protocol === "http:" || u.protocol === "https:") && !!u.hostname;
+  } catch (_) { return false; }
+}
+function seedOpenai(s) {
+  if (!s) return;
+  if (openaiForm.space === s.name) return;
+  const llm = s.llm || {};
+  openaiForm = {
+    space: s.name,
+    url: llm.baseUrl || "",
+    key: "",
+    mid: openaiPin(llm.id) ? (llm.model || "") : "",
+    catalog: llm.catalog || [],
+    probe: "",
+  };
+  if (reachableUrl(openaiForm.url)) scheduleOpenaiProbe();
+}
+function scheduleOpenaiProbe() {
+  clearTimeout(openaiTimer);
+  openaiTimer = setTimeout(probeOpenai, 350);
+}
+function probeOpenai() {
+  const s = spaces.find(x => x.name === selected);
+  const url = openaiForm.url.trim();
+  if (!s || !reachableUrl(url)) {
+    openaiForm.catalog = [];
+    openaiForm.probe = "Waiting for /models";
+    paintOpenai();
+    return;
+  }
+  openaiForm.probe = "Checking /models…";
+  paintOpenai();
+  apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/models/probe", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ base_url: url, api_key: openaiForm.key }),
+  }).then(llm => {
+    if (openaiForm.url.trim() !== url) return;
+    openaiForm.catalog = llm.catalog || [];
+    const n = openaiForm.catalog.length;
+    if (!n) openaiForm.probe = "Reachable, empty catalog.";
+    else {
+      if (!openaiForm.mid || !openaiForm.catalog.includes(openaiForm.mid)) openaiForm.mid = openaiForm.catalog[0];
+      openaiForm.probe = "Reachable · " + n + " models · " + openaiForm.mid;
+    }
+    paintOpenai();
+  }).catch(() => {
+    if (openaiForm.url.trim() !== url) return;
+    openaiForm.catalog = [];
+    openaiForm.probe = "Unreachable";
+    paintOpenai();
+  });
+}
+function paintOpenai() {
+  const urlEl = document.querySelector("[data-openai-url]");
+  if (!urlEl) return;
+  if (document.activeElement !== urlEl) urlEl.value = openaiForm.url;
+  const keyEl = document.querySelector("[data-openai-key]");
+  if (keyEl && document.activeElement !== keyEl) keyEl.value = openaiForm.key;
+  const sel = document.querySelector("[data-openai-model]");
+  if (sel) {
+    const ids = openaiForm.catalog;
+    sel.innerHTML = ids.length
+      ? ids.map(id => `<option value="${esc(id)}"${id === openaiForm.mid ? " selected" : ""}>${esc(id)}</option>`).join("")
+      : `<option value="">Catalog loads from /models</option>`;
+    sel.disabled = !ids.length;
+  }
+  const out = document.querySelector("[data-openai-probe]");
+  if (out) {
+    out.textContent = openaiForm.probe || "Waiting for /models";
+    const wait = !openaiForm.probe || openaiForm.probe === "Waiting for /models" || openaiForm.probe.indexOf("Checking") === 0;
+    out.className = "probe" + (openaiForm.catalog.length ? " ok" : wait ? "" : " bad");
+  }
+  const btn = document.querySelector("[data-set-openai]");
+  if (btn) {
+    const s = spaces.find(x => x.name === selected);
+    const gateway = s && s.name === "gateway";
+    const same = s && openaiPin(s.llm && s.llm.id) && (s.llm.baseUrl || "") === openaiForm.url.trim() && s.llm.model === openaiForm.mid;
+    btn.disabled = !!(gateway || !openaiForm.mid || !reachableUrl(openaiForm.url) || same);
+  }
+}
+function setOpenai() {
+  const s = spaces.find(x => x.name === selected);
+  if (!s) return;
+  if (s.name === "gateway") { toast("cannot patch Slice 0 gateway config"); return; }
+  const url = openaiForm.url.trim();
+  if (!reachableUrl(url) || !openaiForm.mid) return;
+  const body = { model: openaiForm.mid, provider: "custom:openai", base_url: url };
+  if (openaiForm.key) body.api_key = openaiForm.key;
+  apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/model", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).then(data => {
+    applySpaces(data);
+    const mid = openaiForm.mid;
+    openaiForm.space = "";
+    toast("default · OpenAI-compatible · " + mid);
+    render();
+  }).catch(err => toast(String(err.message || err)));
+}
 function saveCfg(spaceName, form) {
   const s = spaces.find(x => x.name === spaceName);
   if (!s || s.owner !== me) return;
@@ -1005,7 +1132,7 @@ function heads() {
   const tab = on ? on.id : "spaces";
   const titles = {
     spaces: ["SPACES", "You set direction. Hermes grows with the work — on infrastructure you own."],
-    models: ["MODELS", "Pick a space, attach a subscription, set it as default."],
+    models: ["MODELS", "Cloud subscription, or one OpenAI-compatible URL (Billet, LiteRT, or any /v1)."],
     audit: ["AUDIT", "Admin: hard top, size templates, approve increases."],
     fleet: ["FLEET", "Admin: template or direct CPU/mem/disk under the hard top."],
   };
@@ -1303,6 +1430,10 @@ function renderModels() {
   const list = mine();
   const s = list.find(x => x.name === selected) || list[0];
   if (s) selected = s.name;
+  seedOpenai(s);
+  const openaiOn = s && openaiPin(s.llm && s.llm.id);
+  const gateway = s && s.name === "gateway";
+  const ids = openaiForm.catalog;
   $("models").innerHTML = `
     <div class="wrap">
       ${s ? `
@@ -1312,6 +1443,7 @@ function renderModels() {
           ${list.map(x => `<option value="${x.name}" ${x.name===s.name?"selected":""}>${displayName(x)}</option>`).join("")}
         </select>
       </div>
+      <h3>Subscription</h3>
       <div class="prov">
         ${PROVIDERS.map(p => {
           const on = s.llm.id === p.id;
@@ -1329,8 +1461,44 @@ function renderModels() {
             </span>
           </div>`;
         }).join("")}
-      </div>` : '<p class="note">Request a space first. Then attach a subscription.</p>'}
+      </div>
+      <h3>OpenAI-compatible</h3>
+      <p class="note">One remote /v1 — Billet, LiteRT, llama.cpp, or anything else. The space stays a Hermes controller.</p>
+      <div class="prov">
+        <div class="prov-row${openaiOn ? " featured" : ""}">
+          <span>
+            <span class="t">OpenAI API</span>
+            ${openaiOn ? ' <span class="tag ok">default</span>' : ""}
+            <div class="p">Paste a base URL. Catalog loads when it answers /models.</div>
+          </span>
+          <span class="pack">
+            ${openaiOn ? `<span class="slug">${esc(s.llm.model)}</span>` : ""}
+            <button type="button" class="btn primary" data-set-openai="1" ${gateway || !openaiForm.mid || !reachableUrl(openaiForm.url) ? "disabled" : ""}>Set as default</button>
+          </span>
+        </div>
+      </div>
+      <form class="remote-form" onsubmit="return false">
+        <div class="field">
+          <label for="openai-url">Base URL</label>
+          <input id="openai-url" data-openai-url type="url" autocomplete="off" spellcheck="false" placeholder="https://vllm.dataknife.net/v1" value="${esc(openaiForm.url)}">
+        </div>
+        <div class="field">
+          <label for="openai-model">Model</label>
+          <select id="openai-model" data-openai-model ${ids.length ? "" : "disabled"}>
+            ${ids.length
+              ? ids.map(id => `<option value="${esc(id)}"${id === openaiForm.mid ? " selected" : ""}>${esc(id)}</option>`).join("")
+              : `<option value="">Catalog loads from /models</option>`}
+          </select>
+        </div>
+        <div class="field">
+          <label for="openai-key">API key (optional)</label>
+          <input id="openai-key" data-openai-key type="password" autocomplete="off" value="${esc(openaiForm.key)}">
+        </div>
+        <p class="probe" data-openai-probe>${esc(openaiForm.probe || "Waiting for /models")}</p>
+        ${gateway ? '<p class="note">Slice 0 config is GitOps. Pick another space to pin a remote /v1.</p>' : ""}
+      </form>` : '<p class="note">Create a space first. Then attach a subscription or a remote /v1.</p>'}
     </div>`;
+  paintOpenai();
 }
 function saveSizes(form) {
   const nextTop = { cpu: form.cpu.value, mem: form.mem.value, disk: form.disk.value };
@@ -1588,7 +1756,7 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-rep]");
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-rep]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
     return;
@@ -1655,7 +1823,8 @@ document.body.addEventListener("click", (e) => {
     confirmSizeReq(s.name);
   }
   else if (t.dataset.auditDetail) showAuditDetail(t.dataset.auditDetail);
-  else if (t.dataset.setDefault) attach(selected, t.dataset.setDefault);
+  else if (t.dataset.setDefault) pinSubscription(selected, t.dataset.setDefault);
+  else if (t.dataset.setOpenai) setOpenai();
   else if (t.dataset.sizeOk) {
     const r = sizeReqs.find(x => x.id === t.dataset.sizeOk);
     if (!r) return;
@@ -1698,11 +1867,19 @@ document.body.addEventListener("click", (e) => {
   else if (t.dataset.oauthClose) closeOauth();
   else if (t.dataset.deeplink) { window.location.href = t.dataset.deeplink; toast("opening Desktop"); }
 });
+document.body.addEventListener("input", (e) => {
+  const url = e.target.closest("[data-openai-url]");
+  if (url) { openaiForm.url = url.value; scheduleOpenaiProbe(); paintOpenai(); return; }
+  const key = e.target.closest("[data-openai-key]");
+  if (key) { openaiForm.key = key.value; scheduleOpenaiProbe(); }
+});
 document.body.addEventListener("change", (e) => {
   const def = e.target.closest("[data-default-space]");
   if (def) setDefault(def.dataset.defaultSpace, def.value);
+  const openaiSel = e.target.closest("[data-openai-model]");
+  if (openaiSel) { openaiForm.mid = openaiSel.value; paintOpenai(); }
   const spaceSel = e.target.closest("[data-model-space]");
-  if (spaceSel) { selected = spaceSel.value; render(); }
+  if (spaceSel) { selected = spaceSel.value; openaiForm.space = ""; render(); }
   const filt = e.target.closest("[data-audit-filter]");
   if (filt) {
     const fold = document.querySelector("#audit details.adv");

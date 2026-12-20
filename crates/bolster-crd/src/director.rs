@@ -124,6 +124,9 @@ mod tests {
         assert!(HTML.contains("SPACE_STEPS"));
         assert!(HTML.contains("u.cpuHist || []"));
         assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(s.name) + \"/models"));
+        assert!(HTML.contains("OpenAI-compatible"));
+        assert!(HTML.contains("data-openai-url"));
+        assert!(HTML.contains("/models/probe"));
         assert!(!HTML.contains("Request space"));
     }
 }

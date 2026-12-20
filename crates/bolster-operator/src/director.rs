@@ -32,12 +32,13 @@ use serde_json::{json, Value};
 
 use crate::spaces::{
     container_resources, default_settings, image_tag, is_hermes_gateway_sts, is_worker_sts, llm_id,
-    next_space_name, next_worker_name, parse_model, pvc_name, requests_for, set_model_default,
-    size_fits, size_from_limits, space_config_name, sts_name_from_pod, Settings, SizeReq, SizeTpl,
-    BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM,
-    JOB_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM,
-    SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION,
-    WORKER_LABEL,
+    next_space_name, next_worker_name, openai_endpoint, openai_models_url, parse_model,
+    parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for, set_model_default,
+    set_openai_compat, set_subscription, size_fits, size_from_limits, space_config_name,
+    sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION,
+    CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
+    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
+    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{DEFAULT_STATS_IMAGE, STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -118,6 +119,8 @@ struct LlmView {
     status: String,
     catalog: Vec<String>,
     source: String,
+    #[serde(rename = "baseUrl", skip_serializing_if = "String::is_empty")]
+    base_url: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -176,6 +179,20 @@ struct WorkerView {
 struct ModelBody {
     #[serde(default)]
     model: String,
+    #[serde(default)]
+    provider: String,
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
+}
+
+#[derive(Deserialize)]
+struct ProbeBody {
+    #[serde(default)]
+    base_url: String,
+    #[serde(default)]
+    api_key: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -271,6 +288,7 @@ fn router(app: App) -> Router {
         .route("/api/spaces/{name}/size-request", post(request_size))
         .route("/api/spaces/{name}/model", axum::routing::put(put_model))
         .route("/api/spaces/{name}/models", get(list_space_models))
+        .route("/api/spaces/{name}/models/probe", post(probe_space_models))
         .route("/api/workers", get(list_workers).post(spin_worker))
         .route("/api/workers/{name}", delete(delete_worker))
         .route("/api/workers/{name}/toggle", post(toggle_worker))
@@ -618,8 +636,19 @@ async fn put_model(
     Path(name): Path<String>,
     Json(body): Json<ModelBody>,
 ) -> Response {
-    match patch_model(&app, &name, &body.model).await {
+    match patch_model(&app, &name, &body).await {
         Ok(spaces) => spaces_ok(spaces),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn probe_space_models(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<ProbeBody>,
+) -> Response {
+    match probe_remote_models(&app, &name, &body.base_url, &body.api_key).await {
+        Ok(llm) => Json(llm).into_response(),
         Err(err) => fail(status_for(&err), err),
     }
 }
@@ -1269,6 +1298,7 @@ fn llm_from_yaml(yaml: &str) -> LlmView {
         id,
         model: default,
         catalog,
+        base_url: parse_openai_base_url(yaml),
     }
 }
 
@@ -1506,15 +1536,64 @@ fn parse_xai_ids(v: &Value) -> Vec<String> {
 }
 
 async fn http_json(url: &str) -> Option<Value> {
+    http_json_get(url, None).await
+}
+
+async fn http_json_get(url: &str, api_key: Option<&str>) -> Option<Value> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()?;
-    let res = client.get(url).send().await.ok()?;
+    let mut req = client.get(url);
+    if let Some(k) = api_key.filter(|s| !s.is_empty()) {
+        req = req.bearer_auth(k);
+    }
+    let res = req.send().await.ok()?;
     if !res.status().is_success() {
         return None;
     }
     res.json().await.ok()
+}
+
+async fn probe_openai_catalog(base_url: &str, api_key: Option<&str>) -> Vec<String> {
+    let Some(url) = openai_models_url(base_url) else {
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    if let Some(v) = http_json_get(&url, api_key).await {
+        ids.extend(parse_model_ids(&v));
+    }
+    ids
+}
+
+async fn probe_remote_models(
+    app: &App,
+    name: &str,
+    base_url: &str,
+    api_key: &str,
+) -> anyhow::Result<LlmView> {
+    anyhow::ensure!(openai_endpoint(base_url).is_some(), "invalid base_url");
+    anyhow::ensure!(crate::spaces::valid_api_key(api_key), "invalid api_key");
+    let spaces = load_spaces(app).await?;
+    let space = spaces
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or_else(|| anyhow::anyhow!("{name} not found"))?;
+    anyhow::ensure!(space.kind != "template", "{name} is the clone template");
+    let ids = probe_openai_catalog(base_url, Some(api_key).filter(|s| !s.is_empty())).await;
+    Ok(LlmView {
+        id: "custom:openai".into(),
+        model: space.llm.model.clone(),
+        status: if ids.is_empty() {
+            "disconnected".into()
+        } else {
+            "connected".into()
+        },
+        catalog: merge_catalog(&space.llm.model, ids),
+        source: "openai".into(),
+        base_url: openai_endpoint(base_url).unwrap_or_default(),
+    })
 }
 
 fn merge_catalog(current: &str, mut ids: Vec<String>) -> Vec<String> {
@@ -1528,6 +1607,11 @@ fn merge_catalog(current: &str, mut ids: Vec<String>) -> Vec<String> {
 }
 
 async fn query_model_catalog(app: &App, name: &str, llm: &LlmView) -> Vec<String> {
+    if llm.id.starts_with("custom:") && openai_endpoint(&llm.base_url).is_some() {
+        let key = load_openai_key(app, name).await;
+        let ids = probe_openai_catalog(&llm.base_url, key.as_deref()).await;
+        return merge_catalog(&llm.model, ids);
+    }
     let mut ids = Vec::new();
     let base = format!("http://{}.{}.svc:9120", name, app.namespace);
     for path in ["/api/models", "/v1/models"] {
@@ -1544,6 +1628,19 @@ async fn query_model_catalog(app: &App, name: &str, llm: &LlmView) -> Vec<String
         }
     }
     merge_catalog(&llm.model, ids)
+}
+
+async fn load_openai_key(app: &App, name: &str) -> Option<String> {
+    let client = kube(app).await.ok()?;
+    let cm_api: Api<ConfigMap> = Api::namespaced(client, &app.namespace);
+    let cm = cm_api.get(&space_config_name(name)).await.ok()?;
+    let yaml = cm.data.as_ref().and_then(|d| d.get("config.yaml"))?;
+    let key = parse_openai_api_key(yaml);
+    if key.is_empty() {
+        None
+    } else {
+        Some(key)
+    }
 }
 
 async fn space_models(app: &App, name: &str) -> anyhow::Result<LlmView> {
@@ -2114,14 +2211,15 @@ async fn remove_worker(app: &App, name: &str) -> anyhow::Result<Vec<WorkerView>>
     load_workers(app).await
 }
 
-async fn patch_model(app: &App, name: &str, model: &str) -> anyhow::Result<Vec<SpaceView>> {
-    let model = model.trim();
+async fn patch_model(app: &App, name: &str, body: &ModelBody) -> anyhow::Result<Vec<SpaceView>> {
+    let model = body.model.trim();
     anyhow::ensure!(!model.is_empty(), "model required");
     anyhow::ensure!(
         !model.contains('\n') && !model.contains('\r'),
         "invalid model"
     );
     anyhow::ensure!(name != SLICE0_NAME, "cannot patch Slice 0 gateway config");
+    let openai = body.provider.trim() == "custom:openai" || !body.base_url.trim().is_empty();
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let item = sts_api.get(name).await?;
@@ -2135,7 +2233,18 @@ async fn patch_model(app: &App, name: &str, model: &str) -> anyhow::Result<Vec<S
         .as_ref()
         .and_then(|d| d.get("config.yaml"))
         .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
-    let yaml = set_model_default(src, model)?;
+    let yaml = if openai {
+        let base = if body.base_url.trim().is_empty() {
+            parse_openai_base_url(src)
+        } else {
+            body.base_url.trim().to_string()
+        };
+        set_openai_compat(src, &base, model, body.api_key.trim())?
+    } else if yaml_provider(&body.provider).is_some() {
+        set_subscription(src, body.provider.trim(), model)?
+    } else {
+        set_model_default(src, model)?
+    };
     cm_api
         .patch(
             &cm_name,
@@ -2947,6 +3056,10 @@ mod tests {
         assert!(HTML.contains("aria-label=\"Create Space\""));
         assert!(HTML.contains("function tlsCell("));
         assert!(HTML.contains("/models"));
+        assert!(HTML.contains("OpenAI-compatible"));
+        assert!(HTML.contains("data-openai-url"));
+        assert!(HTML.contains("/models/probe"));
+        assert!(HTML.contains("Waiting for /models"));
         assert!(HTML.contains("u.cpuHist || []"));
         assert!(HTML.contains("obj.diskCap || t.disk"));
         assert!(HTML.contains("<td>${displayName(s)}</td>"));
