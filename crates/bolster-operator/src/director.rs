@@ -1838,9 +1838,6 @@ async fn ensure_space_stats(app: &App) {
     if !usable_stats_image(&image) {
         image = sts_stats_image(&list).unwrap_or_default();
     }
-    if image.is_empty() {
-        tracing::error!("stats sidecar image unset; skip inject");
-    }
     let pp = PatchParams::default();
     for item in list {
         if !is_hermes_gateway_sts(&item) && !is_worker_sts(&item) {
@@ -1860,7 +1857,7 @@ async fn ensure_space_stats(app: &App) {
                 .and_then(|c| c.image.clone())
         });
         let has_data = sts_has_data_volume(&item);
-        if has_data && !image.is_empty() && stats_now.as_deref() != Some(image.as_str()) {
+        if has_data && usable_stats_image(&image) && stats_now.as_deref() != Some(image.as_str()) {
             let Ok(mut v) = serde_json::to_value(&item) else {
                 continue;
             };
