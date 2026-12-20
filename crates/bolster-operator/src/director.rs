@@ -1759,28 +1759,31 @@ fn usable_stats_image(img: &str) -> bool {
     matches!(name.rsplit_once(':'), Some((_, tag)) if !tag.is_empty() && tag != "latest")
 }
 
+fn pick_usable_image<I>(imgs: I) -> Option<String>
+where
+    I: IntoIterator<Item = String>,
+{
+    imgs.into_iter().filter(|img| usable_stats_image(img)).max()
+}
+
 fn operator_pod_image(pods: &[Pod]) -> Option<String> {
-    let mut found: Option<String> = None;
-    for p in pods {
-        let Some(spec) = p.spec.as_ref() else {
-            continue;
-        };
-        let img = spec
-            .containers
-            .iter()
-            .find(|c| c.name == "operator")
-            .and_then(|c| c.image.as_deref())
-            .unwrap_or("");
-        if !usable_stats_image(img) {
-            continue;
-        }
-        match &found {
-            None => found = Some(img.to_string()),
-            Some(prev) if prev == img => {}
-            Some(_) => return None,
-        }
-    }
-    found
+    pick_usable_image(pods.iter().map(|p| {
+        p.spec
+            .as_ref()
+            .and_then(|spec| spec.containers.iter().find(|c| c.name == "operator"))
+            .and_then(|c| c.image.clone())
+            .unwrap_or_default()
+    }))
+}
+
+fn sts_stats_image(items: &[StatefulSet]) -> Option<String> {
+    pick_usable_image(items.iter().filter_map(|item| {
+        item.spec
+            .as_ref()
+            .and_then(|s| s.template.spec.as_ref())
+            .and_then(|p| p.containers.iter().find(|c| c.name == STATS_CONTAINER))
+            .and_then(|c| c.image.clone())
+    }))
 }
 
 async fn stats_image(app: &App) -> String {
@@ -1800,10 +1803,7 @@ async fn stats_image(app: &App) -> String {
     match pods.list(&lp).await {
         Ok(list) if list.items.is_empty() => {}
         Ok(list) => {
-            return operator_pod_image(&list.items).unwrap_or_else(|| {
-                tracing::error!("mixed or unusable operator images; skip stats re-pin");
-                String::new()
-            });
+            return operator_pod_image(&list.items).unwrap_or_default();
         }
         Err(err) => {
             tracing::error!(error = %err, "list operator pods for stats image failed");
@@ -1825,11 +1825,6 @@ async fn ensure_space_stats(app: &App) {
     let Some(client) = &app.client else {
         return;
     };
-    let image = stats_image(app).await;
-    if image.is_empty() {
-        tracing::error!("stats sidecar image unset; skip inject");
-        return;
-    }
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let svc_api: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
     let list = match sts_api.list(&ListParams::default()).await {
@@ -1839,6 +1834,13 @@ async fn ensure_space_stats(app: &App) {
             return;
         }
     };
+    let mut image = stats_image(app).await;
+    if !usable_stats_image(&image) {
+        image = sts_stats_image(&list).unwrap_or_default();
+    }
+    if image.is_empty() {
+        tracing::error!("stats sidecar image unset; skip inject");
+    }
     let pp = PatchParams::default();
     for item in list {
         if !is_hermes_gateway_sts(&item) && !is_worker_sts(&item) {
@@ -1858,7 +1860,7 @@ async fn ensure_space_stats(app: &App) {
                 .and_then(|c| c.image.clone())
         });
         let has_data = sts_has_data_volume(&item);
-        if has_data && stats_now.as_deref() != Some(image.as_str()) {
+        if has_data && !image.is_empty() && stats_now.as_deref() != Some(image.as_str()) {
             let Ok(mut v) = serde_json::to_value(&item) else {
                 continue;
             };
@@ -3364,7 +3366,10 @@ mod tests {
             "operator",
             "harbor.dataknife.net/library/bolster-operator:abc12345",
         );
-        assert_eq!(operator_pod_image(&[digest, other]), None);
+        assert_eq!(
+            operator_pod_image(&[digest, other]).as_deref(),
+            Some("harbor.dataknife.net/library/bolster-operator:abc12345")
+        );
     }
 
     #[test]
@@ -3374,6 +3379,26 @@ mod tests {
             "harbor.dataknife.net/library/bolster-operator:abc12345",
         );
         assert_eq!(operator_pod_image(&[p]), None);
+    }
+
+    fn sts_with_stats_image(image: &str) -> StatefulSet {
+        let mut v = serde_json::to_value(gateway_sts_json(json!([]))).unwrap();
+        v["spec"]["template"]["spec"]["containers"] = json!([
+            { "name": "hermes", "image": "x" },
+            { "name": STATS_CONTAINER, "image": image }
+        ]);
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn sts_stats_image_reuses_digest_not_latest() {
+        let digest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:9f5476e5");
+        let latest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:latest");
+        assert_eq!(
+            sts_stats_image(&[latest, digest]).as_deref(),
+            Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
+        );
+        assert_eq!(sts_stats_image(&[]), None);
     }
 
     #[test]
