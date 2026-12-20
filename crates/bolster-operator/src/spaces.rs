@@ -521,7 +521,9 @@ fn ipv4_denied(ip: std::net::Ipv4Addr) -> bool {
     }
     let o = ip.octets();
     // Cluster CIDRs: 10/8, 172.16/12. LAN inference stays 192.168/16.
-    o[0] == 10
+    // 0.0.0.0/8 (this-net) and 100.64/10 (CGNAT) are not LAN Billet.
+    o[0] == 0
+        || o[0] == 10
         || (o[0] == 172 && (16..=31).contains(&o[1]))
         || (o[0] == 100 && (64..=127).contains(&o[1]))
 }
@@ -536,6 +538,10 @@ fn ipv6_denied(ip: std::net::Ipv6Addr) -> bool {
         return true;
     }
     if o[0] & 0xfe == 0xfc {
+        return true;
+    }
+    // 64:ff9b::/96 NAT64.
+    if o[0] == 0 && o[1] == 0x64 && o[2] == 0xff && o[3] == 0x9b {
         return true;
     }
     ip.to_ipv4_mapped().is_some_and(ipv4_denied)
@@ -680,7 +686,7 @@ pub fn set_openai_compat(
     let yaml = set_model_provider(&yaml, "custom:openai")?;
     let key = if !api_key.trim().is_empty() {
         api_key.trim().to_string()
-    } else if parse_openai_base_url(&yaml) == base {
+    } else if openai_endpoint(&parse_openai_base_url(&yaml)).as_deref() == Some(base.as_str()) {
         parse_openai_api_key(&yaml)
     } else {
         String::new()
@@ -771,6 +777,8 @@ mod tests {
         assert!(openai_endpoint("http://10.96.0.1:80/v1").is_none());
         assert!(openai_endpoint("http://172.16.0.1:80/v1").is_none());
         assert!(openai_endpoint("http://[fc00::1]/v1").is_none());
+        assert!(openai_endpoint("http://0.0.0.1/v1").is_none());
+        assert!(openai_endpoint("http://[64:ff9b::1]/v1").is_none());
         assert!(allowed_connect_addr("192.168.3.10", 18437).is_some());
         assert!(allowed_connect_addr("10.96.0.1", 80).is_none());
         assert!(openai_endpoint("https://user:pass@evil/v1").is_none());
@@ -792,6 +800,9 @@ mod tests {
         assert!(!moved.contains("sk-old"));
         let same = set_openai_compat(&keyed, "https://203.0.113.10/v1", "hermes3:8b", "").unwrap();
         assert!(same.contains("sk-old"));
+        let slash =
+            set_openai_compat(&keyed, "https://203.0.113.10/v1/", "hermes3:8b", "").unwrap();
+        assert!(slash.contains("sk-old"));
         assert!(set_openai_compat(yaml, "http://localhost:18437/v1", "m", "").is_err());
         assert!(set_openai_compat(yaml, "https://203.0.113.10/v1", "bad\nid", "").is_err());
         let back = set_subscription(&next, "xai-oauth", "grok-4.6").unwrap();

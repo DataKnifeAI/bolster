@@ -1540,6 +1540,29 @@ async fn http_json(url: &str) -> Option<Value> {
     http_json_get(url, None).await
 }
 
+async fn spawn_openai_endpoint(raw: &str) -> Option<String> {
+    let s = raw.to_owned();
+    tokio::task::spawn_blocking(move || openai_endpoint(&s))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn spawn_openai_models_url(base: &str) -> Option<String> {
+    let s = base.to_owned();
+    tokio::task::spawn_blocking(move || openai_models_url(&s))
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn spawn_connect_addr(host: String, port: u16) -> Option<SocketAddr> {
+    tokio::task::spawn_blocking(move || allowed_connect_addr(&host, port))
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn http_json_get(url: &str, api_key: Option<&str>) -> Option<Value> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -1553,7 +1576,7 @@ async fn http_json_get_openai(url: &str, api_key: Option<&str>) -> Option<Value>
     let parsed = url::Url::parse(url).ok()?;
     let host = parsed.host_str()?.to_string();
     let port = parsed.port_or_known_default()?;
-    let addr = allowed_connect_addr(&host, port)?;
+    let addr = spawn_connect_addr(host.clone(), port).await?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
@@ -1580,7 +1603,7 @@ async fn http_json_send(
 }
 
 async fn probe_openai_catalog(base_url: &str, api_key: Option<&str>) -> Vec<String> {
-    let Some(url) = openai_models_url(base_url) else {
+    let Some(url) = spawn_openai_models_url(base_url).await else {
         return Vec::new();
     };
     let mut ids = Vec::new();
@@ -1596,7 +1619,10 @@ async fn probe_remote_models(
     base_url: &str,
     api_key: &str,
 ) -> anyhow::Result<LlmView> {
-    anyhow::ensure!(openai_endpoint(base_url).is_some(), "invalid base_url");
+    anyhow::ensure!(
+        spawn_openai_endpoint(base_url).await.is_some(),
+        "invalid base_url"
+    );
     anyhow::ensure!(crate::spaces::valid_api_key(api_key), "invalid api_key");
     let spaces = load_spaces(app).await?;
     let space = spaces
@@ -1615,7 +1641,7 @@ async fn probe_remote_models(
         },
         catalog: merge_catalog(&space.llm.model, ids),
         source: "openai".into(),
-        base_url: openai_endpoint(base_url).unwrap_or_default(),
+        base_url: spawn_openai_endpoint(base_url).await.unwrap_or_default(),
     })
 }
 
@@ -1630,7 +1656,7 @@ fn merge_catalog(current: &str, mut ids: Vec<String>) -> Vec<String> {
 }
 
 async fn query_model_catalog(app: &App, name: &str, llm: &LlmView) -> Vec<String> {
-    if llm.id.starts_with("custom:") && openai_endpoint(&llm.base_url).is_some() {
+    if llm.id.starts_with("custom:") && spawn_openai_endpoint(&llm.base_url).await.is_some() {
         let key = load_openai_key(app, name).await;
         let ids = probe_openai_catalog(&llm.base_url, key.as_deref()).await;
         return merge_catalog(&llm.model, ids);
@@ -2262,7 +2288,12 @@ async fn patch_model(app: &App, name: &str, body: &ModelBody) -> anyhow::Result<
         } else {
             body.base_url.trim().to_string()
         };
-        set_openai_compat(src, &base, model, body.api_key.trim())?
+        let src = src.clone();
+        let model = model.to_string();
+        let key = body.api_key.trim().to_string();
+        tokio::task::spawn_blocking(move || set_openai_compat(&src, &base, &model, &key))
+            .await
+            .map_err(|e| anyhow::anyhow!(e))??
     } else if yaml_provider(&body.provider).is_some() {
         set_subscription(src, body.provider.trim(), model)?
     } else {
