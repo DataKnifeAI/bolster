@@ -1076,13 +1076,14 @@ fn inject_stats_sidecar(sts: &mut Value, image: &str) {
         let Some(arr) = spec["containers"].as_array_mut() else {
             return;
         };
-        if arr
-            .iter()
-            .any(|c| c["name"].as_str() == Some(STATS_CONTAINER))
+        if let Some(c) = arr
+            .iter_mut()
+            .find(|c| c["name"].as_str() == Some(STATS_CONTAINER))
         {
-            return;
+            c["image"] = json!(image);
+        } else {
+            arr.push(stats_container(image));
         }
-        arr.push(stats_container(image));
     }
     let secrets = spec
         .as_object_mut()
@@ -1759,6 +1760,7 @@ fn usable_stats_image(img: &str) -> bool {
 }
 
 fn operator_pod_image(pods: &[Pod]) -> Option<String> {
+    let mut found: Option<String> = None;
     for p in pods {
         let Some(spec) = p.spec.as_ref() else {
             continue;
@@ -1769,11 +1771,16 @@ fn operator_pod_image(pods: &[Pod]) -> Option<String> {
             .find(|c| c.name == "operator")
             .and_then(|c| c.image.as_deref())
             .unwrap_or("");
-        if usable_stats_image(img) {
-            return Some(img.to_string());
+        if !usable_stats_image(img) {
+            continue;
+        }
+        match &found {
+            None => found = Some(img.to_string()),
+            Some(prev) if prev == img => {}
+            Some(_) => return None,
         }
     }
-    None
+    found
 }
 
 async fn stats_image(app: &App) -> String {
@@ -1789,6 +1796,19 @@ async fn stats_image(app: &App) -> String {
         return String::new();
     };
     let pods: Api<Pod> = Api::namespaced(client.clone(), &app.namespace);
+    let lp = ListParams::default().labels("app.kubernetes.io/name=bolster-operator");
+    match pods.list(&lp).await {
+        Ok(list) if list.items.is_empty() => {}
+        Ok(list) => {
+            return operator_pod_image(&list.items).unwrap_or_else(|| {
+                tracing::error!("mixed or unusable operator images; skip stats re-pin");
+                String::new()
+            });
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "list operator pods for stats image failed");
+        }
+    }
     if let Ok(pod_name) = std::env::var("HOSTNAME") {
         if dns_label(&pod_name) {
             if let Ok(p) = pods.get(&pod_name).await {
@@ -1798,14 +1818,7 @@ async fn stats_image(app: &App) -> String {
             }
         }
     }
-    let lp = ListParams::default().labels("app.kubernetes.io/name=bolster-operator");
-    match pods.list(&lp).await {
-        Ok(list) => operator_pod_image(&list.items).unwrap_or_default(),
-        Err(err) => {
-            tracing::error!(error = %err, "list operator pods for stats image failed");
-            String::new()
-        }
-    }
+    String::new()
 }
 
 async fn ensure_space_stats(app: &App) {
@@ -1846,11 +1859,15 @@ async fn ensure_space_stats(app: &App) {
         });
         let has_data = sts_has_data_volume(&item);
         if has_data && stats_now.as_deref() != Some(image.as_str()) {
+            let Ok(mut v) = serde_json::to_value(&item) else {
+                continue;
+            };
+            inject_stats_sidecar(&mut v, &image);
             let patch = json!({
                 "spec": {
                     "template": {
                         "spec": {
-                            "containers": [stats_container(&image)],
+                            "containers": v["spec"]["template"]["spec"]["containers"],
                             "imagePullSecrets": [{ "name": STATS_PULL_SECRET }]
                         }
                     }
@@ -3335,7 +3352,7 @@ mod tests {
             Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
         );
         assert_eq!(
-            operator_pod_image(&[digest]).as_deref(),
+            operator_pod_image(std::slice::from_ref(&digest)).as_deref(),
             Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
         );
         let only_latest = pod_with_image(
@@ -3343,6 +3360,11 @@ mod tests {
             "harbor.dataknife.net/library/bolster-operator:latest",
         );
         assert_eq!(operator_pod_image(&[only_latest]), None);
+        let other = pod_with_image(
+            "operator",
+            "harbor.dataknife.net/library/bolster-operator:abc12345",
+        );
+        assert_eq!(operator_pod_image(&[digest, other]), None);
     }
 
     #[test]
@@ -3404,6 +3426,21 @@ mod tests {
             .map(|c| c["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["hermes", "stats"]);
+        inject_stats_sidecar(
+            &mut v,
+            "harbor.dataknife.net/library/bolster-operator:abc12345",
+        );
+        let stats: Vec<_> = v["spec"]["template"]["spec"]["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"].as_str() == Some("stats"))
+            .collect();
+        assert_eq!(stats.len(), 1);
+        assert_eq!(
+            stats[0]["image"].as_str(),
+            Some("harbor.dataknife.net/library/bolster-operator:abc12345")
+        );
     }
 
     #[test]
