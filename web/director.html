@@ -989,7 +989,7 @@ function pinSubscription(spaceName, providerId) {
   const p = provider(providerId);
   if (!s || !p) return;
   if (s.name === "gateway") { toast("cannot patch Slice 0 gateway config"); return; }
-  const model = (s.llm.id === p.id && s.llm.model) ? s.llm.model : (p.id === "xai-oauth" ? "grok-4.6" : s.llm.model);
+  const model = (s.llm.id === p.id && s.llm.model) ? s.llm.model : (p.id === "xai-oauth" ? "grok-4.6" : "");
   if (!model) { attach(spaceName, providerId); return; }
   apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/model", {
     method: "PUT",

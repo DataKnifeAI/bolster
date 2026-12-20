@@ -1,6 +1,7 @@
 //! Live Hermes spaces from StatefulSets in the operator namespace.
 
 use std::collections::BTreeMap;
+use std::net::{SocketAddr, ToSocketAddrs};
 
 use k8s_openapi::api::apps::v1::StatefulSet;
 use serde::{Deserialize, Serialize};
@@ -441,7 +442,7 @@ fn replace_top_level_block(yaml: &str, key: &str, block: &str) -> String {
                 continue;
             }
         }
-        if is_top_level_key(line) && (line.trim() == key || line.trim().starts_with(key)) {
+        if is_top_level_key(line) && line.trim().split('#').next().unwrap_or("").trim() == key {
             out.push_str(block);
             if !block.ends_with('\n') {
                 out.push('\n');
@@ -486,7 +487,9 @@ fn parse_custom_providers_field(yaml: &str, field: &str) -> String {
             continue;
         }
         if let Some(v) = t.strip_prefix(field) {
-            return v.trim().trim_matches('"').to_string();
+            if v.is_empty() || v.starts_with(char::is_whitespace) {
+                return v.trim().trim_matches('"').to_string();
+            }
         }
     }
     String::new()
@@ -532,17 +535,35 @@ fn ipv6_denied(ip: std::net::Ipv6Addr) -> bool {
     ip.to_ipv4_mapped().is_some_and(ipv4_denied)
 }
 
+fn domain_name_denied(d: &str) -> bool {
+    let d = d.to_ascii_lowercase();
+    d == "localhost"
+        || d == "kubernetes"
+        || d.ends_with(".localhost")
+        || d.ends_with(".cluster.local")
+        || d.ends_with(".svc")
+        || d == "metadata.google.internal"
+}
+
+fn resolved_denied(host: &str) -> bool {
+    let Ok(addrs) = (host, 0u16).to_socket_addrs() else {
+        return true;
+    };
+    let mut n = 0usize;
+    for a in addrs {
+        n += 1;
+        match a {
+            SocketAddr::V4(v) if ipv4_denied(*v.ip()) => return true,
+            SocketAddr::V6(v) if ipv6_denied(*v.ip()) => return true,
+            _ => {}
+        }
+    }
+    n == 0
+}
+
 fn host_denied(host: url::Host<&str>) -> bool {
     match host {
-        url::Host::Domain(d) => {
-            let d = d.to_ascii_lowercase();
-            d == "localhost"
-                || d == "kubernetes"
-                || d.ends_with(".localhost")
-                || d.ends_with(".cluster.local")
-                || d.ends_with(".svc")
-                || d == "metadata.google.internal"
-        }
+        url::Host::Domain(d) => domain_name_denied(d) || resolved_denied(d),
         url::Host::Ipv4(ip) => ipv4_denied(ip),
         url::Host::Ipv6(ip) => ipv6_denied(ip),
     }
@@ -701,16 +722,12 @@ mod tests {
     #[test]
     fn openai_compat_rewrites_custom_providers() {
         let yaml = "model:\n  provider: xai\n  default: grok-4.6\ndashboard:\n  enabled: true\ncustom_providers:\n  - name: billet\n    base_url: \"https://old.example/v1\"\n";
-        let next =
-            set_openai_compat(yaml, "https://vllm.dataknife.net/v1", "hermes3:8b", "").unwrap();
+        let next = set_openai_compat(yaml, "https://203.0.113.10/v1", "hermes3:8b", "").unwrap();
         assert_eq!(
             parse_model(&next),
             ("custom:openai".into(), "hermes3:8b".into())
         );
-        assert_eq!(
-            parse_openai_base_url(&next),
-            "https://vllm.dataknife.net/v1"
-        );
+        assert_eq!(parse_openai_base_url(&next), "https://203.0.113.10/v1");
         assert!(next.contains("dashboard:"));
         assert!(!next.contains("name: billet"));
         assert!(openai_endpoint("http://192.168.3.10:18437/v1").is_some());
@@ -721,13 +738,14 @@ mod tests {
         assert!(openai_endpoint("http://[::ffff:127.0.0.1]/v1").is_none());
         assert!(openai_endpoint("http://[fe80::1]/v1").is_none());
         assert!(openai_endpoint("http://x.default.svc.cluster.local/v1").is_none());
+        assert!(openai_endpoint("http://127.0.0.1.nip.io/v1").is_none());
         assert!(openai_endpoint("file:///etc/passwd").is_none());
         assert_eq!(
-            openai_models_url("https://vllm.dataknife.net/v1").as_deref(),
-            Some("https://vllm.dataknife.net/v1/models")
+            openai_models_url("https://203.0.113.10/v1").as_deref(),
+            Some("https://203.0.113.10/v1/models")
         );
         assert!(set_openai_compat(yaml, "http://localhost:18437/v1", "m", "").is_err());
-        assert!(set_openai_compat(yaml, "https://vllm.dataknife.net/v1", "bad\nid", "").is_err());
+        assert!(set_openai_compat(yaml, "https://203.0.113.10/v1", "bad\nid", "").is_err());
         let back = set_subscription(&next, "xai-oauth", "grok-4.6").unwrap();
         assert_eq!(parse_model(&back), ("xai".into(), "grok-4.6".into()));
         assert!(back.contains("dashboard:"));
