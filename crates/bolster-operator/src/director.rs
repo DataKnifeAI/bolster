@@ -1763,7 +1763,18 @@ fn pick_usable_image<I>(imgs: I) -> Option<String>
 where
     I: IntoIterator<Item = String>,
 {
-    imgs.into_iter().filter(|img| usable_stats_image(img)).max()
+    let mut seen: Option<String> = None;
+    for img in imgs {
+        if !usable_stats_image(&img) {
+            continue;
+        }
+        match &seen {
+            None => seen = Some(img),
+            Some(prev) if prev == &img => {}
+            Some(_) => return None,
+        }
+    }
+    seen
 }
 
 fn operator_pod_image(pods: &[Pod]) -> Option<String> {
@@ -1801,9 +1812,10 @@ async fn stats_image(app: &App) -> String {
     let pods: Api<Pod> = Api::namespaced(client.clone(), &app.namespace);
     let lp = ListParams::default().labels("app.kubernetes.io/name=bolster-operator");
     match pods.list(&lp).await {
-        Ok(list) if list.items.is_empty() => {}
         Ok(list) => {
-            return operator_pod_image(&list.items).unwrap_or_default();
+            if let Some(img) = operator_pod_image(&list.items) {
+                return img;
+            }
         }
         Err(err) => {
             tracing::error!(error = %err, "list operator pods for stats image failed");
@@ -3363,10 +3375,7 @@ mod tests {
             "operator",
             "harbor.dataknife.net/library/bolster-operator:abc12345",
         );
-        assert_eq!(
-            operator_pod_image(&[digest, other]).as_deref(),
-            Some("harbor.dataknife.net/library/bolster-operator:abc12345")
-        );
+        assert_eq!(operator_pod_image(&[digest, other]), None);
     }
 
     #[test]
@@ -3392,9 +3401,11 @@ mod tests {
         let digest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:9f5476e5");
         let latest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:latest");
         assert_eq!(
-            sts_stats_image(&[latest, digest]).as_deref(),
+            sts_stats_image(&[latest, digest.clone()]).as_deref(),
             Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
         );
+        let other = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:abc12345");
+        assert_eq!(sts_stats_image(&[digest, other]), None);
         assert_eq!(sts_stats_image(&[]), None);
     }
 
