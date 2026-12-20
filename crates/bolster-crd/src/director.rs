@@ -71,6 +71,8 @@ mod tests {
         assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
         assert!(HTML.contains("aria-label=\"Create Space\""));
         assert!(HTML.contains("s.hash || s.name"));
+        assert!(HTML.contains("<td>${displayName(s)}</td>"));
+        assert!(HTML.contains("obj.diskCap || t.disk"));
         assert!(!HTML.contains("Hermes - "));
         assert!(HTML.contains("function nextHash()"));
         assert!(HTML.contains("space hash collision"));

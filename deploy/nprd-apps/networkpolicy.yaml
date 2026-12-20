@@ -1,5 +1,6 @@
 # Traefik may hit Webapp 9120. Nodes (kubelet probes) on the nprd InternalIP LAN.
 # trusted_proxies is X-Forwarded-Proto only; session token is the auth gate.
+# Stats sidecar 9121 is in-cluster only (operator scrape). Do not publish it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -24,3 +25,13 @@ spec:
       ports:
         - protocol: TCP
           port: 9120
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: hermes
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: bolster-operator
+      ports:
+        - protocol: TCP
+          port: 9121

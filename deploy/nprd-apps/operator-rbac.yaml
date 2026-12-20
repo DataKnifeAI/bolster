@@ -1,6 +1,8 @@
 # bolster-operator identity. Manual apply — not in kustomization.yaml.
 # GitLab hermes-deploy must not get roles/rolebindings/serviceaccounts
 # (self-escalation) and cannot grant the delete verbs on this Role.
+# Namespaced Role only. Disk/net is the in-pod stats sidecar (Service :9121).
+# Do not grant kubelet node stats.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

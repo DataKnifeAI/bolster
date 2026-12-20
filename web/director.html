@@ -1213,7 +1213,7 @@ function usageGraphs(obj) {
   return `<div class="usage">
     ${usageCard("CPU", u.cpu || "—", t.cpu + " cores", u.cpuPct || 0, u.cpuHist || [], "%")}
     ${usageCard("Memory", u.mem || "—", t.mem, u.memPct || 0, u.memHist || [], "GiB")}
-    ${usageCard("Disk", u.disk || "—", t.disk, u.diskPct || 0, u.diskHist || [], "GiB")}
+    ${usageCard("Disk", u.disk || "—", obj.diskCap || t.disk, u.diskPct || 0, u.diskHist || [], "GiB")}
     ${usageCard("Network", u.net || "—", "1 Gbps", u.netPct || 0, u.netHist || [], "Mbps")}
   </div>`;
 }
@@ -1362,7 +1362,7 @@ function renderAudit() {
           ${rows.map(s => {
             const stopped = s.phase === "stopped";
             return `<tr>
-            <td>${s.name}</td>
+            <td>${displayName(s)}</td>
             <td class="mono">${s.owner || "—"}</td>
             <td class="mono">${s.size}</td>
             <td><span class="st ${s.phase}">${s.phase}</span></td>

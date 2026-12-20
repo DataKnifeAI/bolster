@@ -56,7 +56,10 @@ kubectl --context nprd-apps apply -f deploy/nprd-apps/operator-rbac.yaml
 kubectl --context nprd-apps apply -k deploy/nprd-apps
 ```
 
-Re-apply `operator-rbac.yaml` when operator SA/Role/RoleBinding grow. Re-apply
+Re-apply `operator-rbac.yaml` when operator SA/Role/RoleBinding grow.
+Do **not** grant `nodes/proxy`. Disk/net is the space `stats` sidecar
+(`statvfs` on `/opt/data`, `/proc/net/dev`) scraped on cluster Service
+port 9121. Re-apply
 the `hermes-deploy` Role from `ci-rbac.yaml` (not the token Secret) when that
 Role grows (Ingress `delete` for leftover Slice 0). Those objects stay out of
 `kustomization.yaml`: GitLab `hermes-deploy` must not get
