@@ -146,6 +146,7 @@ dependencies = [
  "anyhow",
  "axum",
  "bolster-crd",
+ "http",
  "k8s-openapi",
  "kube",
  "reqwest",

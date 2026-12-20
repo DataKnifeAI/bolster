@@ -61,9 +61,12 @@ human-proven. Delete removes that ConfigMap. Overlay STS `gateway` is the clone 
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.
 Models attach is Hermes Web on that space; director reads `model.provider` /
-`model.default` from `{name}-config` and can PUT the default. Usage CPU/memory
-come from metrics-server (`metrics.k8s.io`) when the operator Role can list
-them; disk used and process list are not available yet. Fleet workers are
+`model.default` from `{name}-config` and can PUT the default. Usage CPU/memory come from metrics-server (`metrics.k8s.io`). Disk used is
+kubelet volume `data` (`GET …/nodes/{node}/proxy/stats/summary`); network is
+rx+tx byte delta against a 1 Gbps chrome cap. Process list is not available
+yet. Operator needs ClusterRole `bolster-operator-nodes` (`nodes/proxy` get;
+`nodes/stats` 404s on nprd-apps). TLS expiry is `MM/DD/YY`. Spaces and Audit
+names are the 5-hex hash. Fleet workers are
 StatefulSets labeled `bolster.dataknife.ai/worker` (no Ingress, no Authentik).
 
 Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**

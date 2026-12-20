@@ -23,6 +23,7 @@ url = { workspace = true }
 kube = { workspace = true }
 k8s-openapi = { workspace = true }
 axum = { workspace = true }
+http = { workspace = true }
 
 [dev-dependencies]
 wiremock = "0.6"

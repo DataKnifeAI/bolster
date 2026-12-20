@@ -51,3 +51,28 @@ subjects:
   - kind: ServiceAccount
     name: bolster-operator
     namespace: hermes
+---
+# Cluster-scoped: kubelet /stats/summary for space disk + net. Manual apply.
+# nprd-apps GET /api/v1/nodes/{n}/stats/summary 404s; only nodes/proxy works.
+# RBAC cannot path-scope proxy to /stats/summary.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bolster-operator-nodes
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/proxy"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: bolster-operator-nodes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: bolster-operator-nodes
+subjects:
+  - kind: ServiceAccount
+    name: bolster-operator
+    namespace: hermes

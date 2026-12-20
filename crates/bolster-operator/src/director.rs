@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
@@ -21,7 +21,7 @@ use bolster_crd::{
     DIRECTOR_HTTP_PORT, DIRECTOR_PUBLIC_HOST, DIRECTOR_SERVICE_NAME, DIRECTOR_SERVICE_PORT,
 };
 use k8s_openapi::api::apps::v1::StatefulSet;
-use k8s_openapi::api::core::v1::{ConfigMap, PersistentVolumeClaim, Service};
+use k8s_openapi::api::core::v1::{ConfigMap, PersistentVolumeClaim, Pod, Service};
 use k8s_openapi::api::networking::v1::{Ingress, NetworkPolicy};
 use kube::api::{
     ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
@@ -54,12 +54,22 @@ struct App {
     trusted_proxies: Vec<(u32, u32)>,
     client: Option<Client>,
     usage_hist: Arc<Mutex<HashMap<String, UsageHist>>>,
+    net_prev: Arc<Mutex<HashMap<String, NetSample>>>,
+}
+
+#[derive(Clone, Copy)]
+struct NetSample {
+    rx: u64,
+    tx: u64,
+    at: Instant,
 }
 
 #[derive(Default)]
 struct UsageHist {
     cpu: VecDeque<u8>,
     mem: VecDeque<u8>,
+    disk: VecDeque<u8>,
+    net: VecDeque<u8>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -123,6 +133,18 @@ struct UsageView {
     cpu_hist: Vec<u8>,
     #[serde(rename = "memHist", skip_serializing_if = "Vec::is_empty")]
     mem_hist: Vec<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disk: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    net: Option<String>,
+    #[serde(rename = "diskPct", skip_serializing_if = "Option::is_none")]
+    disk_pct: Option<u8>,
+    #[serde(rename = "netPct", skip_serializing_if = "Option::is_none")]
+    net_pct: Option<u8>,
+    #[serde(rename = "diskHist", skip_serializing_if = "Vec::is_empty")]
+    disk_hist: Vec<u8>,
+    #[serde(rename = "netHist", skip_serializing_if = "Vec::is_empty")]
+    net_hist: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -499,6 +521,7 @@ impl App {
             trusted_proxies,
             client,
             usage_hist: Arc::new(Mutex::new(HashMap::new())),
+            net_prev: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -610,7 +633,7 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &app.namespace);
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
-    let usage = load_pod_usage(&client, &app.namespace).await;
+    let usage = load_usage(app, &client, &app.namespace).await;
     let tls = load_tls(&client, &app.namespace).await;
     let cms = match cm_api.list(&ListParams::default()).await {
         Ok(list) => list.items,
@@ -1136,31 +1159,37 @@ const HIST_LEN: usize = 8;
 const MODELS_DEV: &str = "https://models.dev/api.json";
 
 fn record_hist(app: &App, name: &str, u: &mut UsageView) {
-    if u.cpu_pct.is_none() && u.mem_pct.is_none() {
+    if u.cpu_pct.is_none() && u.mem_pct.is_none() && u.disk_pct.is_none() && u.net_pct.is_none() {
         return;
     }
     let Ok(mut map) = app.usage_hist.lock() else {
         return;
     };
     let e = map.entry(name.to_string()).or_default();
-    if let Some(p) = u.cpu_pct {
-        e.cpu.push_back(p);
-        while e.cpu.len() > HIST_LEN {
-            e.cpu.pop_front();
-        }
-    }
-    if let Some(p) = u.mem_pct {
-        e.mem.push_back(p);
-        while e.mem.len() > HIST_LEN {
-            e.mem.pop_front();
-        }
-    }
+    push_hist(&mut e.cpu, u.cpu_pct);
+    push_hist(&mut e.mem, u.mem_pct);
+    push_hist(&mut e.disk, u.disk_pct);
+    push_hist(&mut e.net, u.net_pct);
     u.cpu_hist = e.cpu.iter().copied().collect();
     u.mem_hist = e.mem.iter().copied().collect();
+    u.disk_hist = e.disk.iter().copied().collect();
+    u.net_hist = e.net.iter().copied().collect();
+}
+
+fn push_hist(buf: &mut VecDeque<u8>, pct: Option<u8>) {
+    if let Some(p) = pct {
+        buf.push_back(p);
+        while buf.len() > HIST_LEN {
+            buf.pop_front();
+        }
+    }
 }
 
 fn drop_hist(app: &App, name: &str) {
     if let Ok(mut map) = app.usage_hist.lock() {
+        map.remove(name);
+    }
+    if let Ok(mut map) = app.net_prev.lock() {
         map.remove(name);
     }
 }
@@ -1189,17 +1218,7 @@ fn format_expires(rfc3339: &str) -> String {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return String::new();
     }
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let mon = MONTHS
-        .get((m.saturating_sub(1)) as usize)
-        .copied()
-        .unwrap_or("");
-    if mon.is_empty() {
-        return String::new();
-    }
-    format!("{d} {mon} {y}")
+    format!("{:02}/{:02}/{:02}", m, d, (y.unsigned_abs() % 100) as u8)
 }
 
 fn not_after_unix(rfc3339: &str) -> Option<u64> {
@@ -1507,6 +1526,166 @@ async fn load_pod_usage(
         .collect()
 }
 
+const NET_CAP_MBPS: f64 = 1000.0;
+
+async fn load_usage(
+    app: &App,
+    client: &Client,
+    ns: &str,
+) -> std::collections::BTreeMap<String, UsageView> {
+    let mut usage = load_pod_usage(client, ns).await;
+    merge_kubelet(app, client, ns, &mut usage).await;
+    usage
+}
+
+async fn merge_kubelet(
+    app: &App,
+    client: &Client,
+    ns: &str,
+    usage: &mut std::collections::BTreeMap<String, UsageView>,
+) {
+    let pods: Api<Pod> = Api::namespaced(client.clone(), ns);
+    let list = match pods.list(&ListParams::default()).await {
+        Ok(list) => list.items,
+        Err(_) => return,
+    };
+    let mut nodes = std::collections::BTreeSet::new();
+    for p in &list {
+        if let Some(n) = p.spec.as_ref().and_then(|s| s.node_name.as_deref()) {
+            if n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))
+            {
+                nodes.insert(n.to_string());
+            }
+        }
+    }
+    let mut totals: std::collections::BTreeMap<String, (u64, u64, u64, u64)> =
+        std::collections::BTreeMap::new();
+    for node in nodes {
+        let path = format!("/api/v1/nodes/{node}/proxy/stats/summary");
+        let Ok(req) = http::Request::get(&path).body(Vec::new()) else {
+            continue;
+        };
+        let Ok(summary) = client.request::<Value>(req).await else {
+            continue;
+        };
+        accumulate_kubelet(ns, &summary, &mut totals);
+    }
+    let now = Instant::now();
+    apply_kubelet_totals(app, usage, totals, now);
+}
+
+fn accumulate_kubelet(
+    ns: &str,
+    summary: &Value,
+    totals: &mut std::collections::BTreeMap<String, (u64, u64, u64, u64)>,
+) {
+    let Some(pods) = summary.get("pods").and_then(|p| p.as_array()) else {
+        return;
+    };
+    for pod in pods {
+        let pns = pod
+            .pointer("/podRef/namespace")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if pns != ns {
+            continue;
+        }
+        let pname = pod
+            .pointer("/podRef/name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let sts = sts_name_from_pod(pname);
+        if sts.is_empty() {
+            continue;
+        }
+        let (used, cap) = data_volume_bytes(pod);
+        let rx = json_u64(pod.pointer("/network/rxBytes"));
+        let tx = json_u64(pod.pointer("/network/txBytes"));
+        let e = totals.entry(sts.to_string()).or_insert((0, 0, 0, 0));
+        e.0 = e.0.saturating_add(used);
+        e.1 = e.1.saturating_add(cap);
+        e.2 = e.2.saturating_add(rx);
+        e.3 = e.3.saturating_add(tx);
+    }
+}
+
+fn apply_kubelet_totals(
+    app: &App,
+    usage: &mut std::collections::BTreeMap<String, UsageView>,
+    totals: std::collections::BTreeMap<String, (u64, u64, u64, u64)>,
+    now: Instant,
+) {
+    for (sts, (used, cap, rx, tx)) in totals {
+        let e = usage.entry(sts.clone()).or_default();
+        if cap > 0 {
+            e.disk = Some(format_bytes(used));
+            e.disk_pct = Some(((used as u128 * 100 / cap as u128).min(100)) as u8);
+        }
+        apply_net_rate(app, &sts, e, rx, tx, now);
+    }
+}
+
+fn data_volume_bytes(pod: &Value) -> (u64, u64) {
+    let Some(vols) = pod.get("volume").and_then(|v| v.as_array()) else {
+        return (0, 0);
+    };
+    for v in vols {
+        if v.get("name").and_then(|n| n.as_str()) != Some("data") {
+            continue;
+        }
+        return (
+            json_u64(v.get("usedBytes")),
+            json_u64(v.get("capacityBytes")),
+        );
+    }
+    (0, 0)
+}
+
+fn json_u64(v: Option<&Value>) -> u64 {
+    v.and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f as u64)))
+        .unwrap_or(0)
+}
+
+fn format_bytes(n: u64) -> String {
+    const K: u64 = 1024;
+    if n >= K * K * K {
+        format!("{}Gi", n / (K * K * K))
+    } else if n >= K * K {
+        format!("{}Mi", n / (K * K))
+    } else if n >= K {
+        format!("{}Ki", n / K)
+    } else {
+        format!("{n}B")
+    }
+}
+
+fn format_mbps(mbps: f64) -> String {
+    if mbps < 10.0 {
+        format!("{mbps:.2} Mbps")
+    } else {
+        format!("{:.0} Mbps", mbps)
+    }
+}
+
+fn apply_net_rate(app: &App, name: &str, u: &mut UsageView, rx: u64, tx: u64, now: Instant) {
+    let Ok(mut prev) = app.net_prev.lock() else {
+        return;
+    };
+    if let Some(old) = prev.get(name).copied() {
+        if rx >= old.rx && tx >= old.tx {
+            let dt = now.saturating_duration_since(old.at).as_secs_f64();
+            if dt >= 0.2 {
+                let bits = ((rx - old.rx) + (tx - old.tx)) as f64 * 8.0;
+                let mbps = bits / dt / 1_000_000.0;
+                u.net = Some(format_mbps(mbps));
+                u.net_pct = Some(((mbps / NET_CAP_MBPS) * 100.0).round().clamp(0.0, 100.0) as u8);
+            }
+        }
+    }
+    prev.insert(name.to_string(), NetSample { rx, tx, at: now });
+}
+
 fn ann<'a>(item: &'a StatefulSet, key: &str) -> &'a str {
     item.metadata
         .annotations
@@ -1521,7 +1700,7 @@ async fn load_workers(app: &App) -> anyhow::Result<Vec<WorkerView>> {
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &app.namespace);
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
-    let usage = load_pod_usage(&client, &app.namespace).await;
+    let usage = load_usage(app, &client, &app.namespace).await;
     let list = sts_api.list(&ListParams::default()).await?;
     let mut out = Vec::new();
     for item in list {
@@ -2498,7 +2677,7 @@ mod tests {
             "other": {"id": "gpt", "providers": {"openai": {}}}
         });
         assert_eq!(parse_xai_ids(&models_dev), vec!["grok-4.6"]);
-        assert_eq!(format_expires("2027-03-18T15:51:14Z"), "18 Mar 2027");
+        assert_eq!(format_expires("2027-03-18T15:51:14Z"), "03/18/27");
         assert!(format_expires("2027-00-18T15:51:14Z").is_empty());
         assert_eq!(
             not_after_unix("2099-03-18T15:51:14Z"),
@@ -2516,11 +2695,63 @@ mod tests {
         .unwrap();
         let tls = tls_from_cert(&cert);
         assert_eq!(tls.status, "valid");
-        assert_eq!(tls.expires, "18 Mar 2099");
+        assert_eq!(tls.expires, "03/18/99");
         assert_eq!(
             merge_catalog("grok-4.6", vec!["grok-4.7".into()]),
             vec!["grok-4.6", "grok-4.7"]
         );
+    }
+
+    #[test]
+    fn kubelet_disk_and_net_from_summary() {
+        let summary = serde_json::json!({
+            "pods": [{
+                "podRef": {"name": "space-1-0", "namespace": "hermes"},
+                "network": {"rxBytes": 11118090, "txBytes": 3574796},
+                "volume": [
+                    {"name": "ephemeral", "usedBytes": 884736, "capacityBytes": 82085269504u64},
+                    {"name": "data", "usedBytes": 28311552, "capacityBytes": 10737418240u64}
+                ]
+            }, {
+                "podRef": {"name": "other-0", "namespace": "kube-system"},
+                "network": {"rxBytes": 9, "txBytes": 9},
+                "volume": [{"name": "data", "usedBytes": 1, "capacityBytes": 1}]
+            }]
+        });
+        let mut totals = std::collections::BTreeMap::new();
+        accumulate_kubelet("hermes", &summary, &mut totals);
+        assert_eq!(
+            totals.get("space-1"),
+            Some(&(28311552, 10737418240, 11118090, 3574796))
+        );
+        assert!(!totals.contains_key("other"));
+        assert_eq!(format_bytes(28311552), "27Mi");
+        assert_eq!(format_mbps(0.079), "0.08 Mbps");
+        let app = App {
+            cluster: "nprd-apps".into(),
+            namespace: "hermes".into(),
+            owner: "lee".into(),
+            mutate_cidrs: Vec::new(),
+            trusted_proxies: Vec::new(),
+            client: None,
+            usage_hist: Arc::new(Mutex::new(HashMap::new())),
+            net_prev: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let mut usage = std::collections::BTreeMap::new();
+        let t0 = Instant::now();
+        apply_kubelet_totals(&app, &mut usage, totals.clone(), t0);
+        assert_eq!(usage["space-1"].disk.as_deref(), Some("27Mi"));
+        assert_eq!(usage["space-1"].disk_pct, Some(0));
+        assert!(usage["space-1"].net.is_none());
+        let t1 = t0 + Duration::from_secs(2);
+        let mut later = totals;
+        if let Some(e) = later.get_mut("space-1") {
+            e.2 += 14618;
+            e.3 += 5034;
+        }
+        apply_kubelet_totals(&app, &mut usage, later, t1);
+        assert_eq!(usage["space-1"].net.as_deref(), Some("0.08 Mbps"));
+        assert_eq!(usage["space-1"].net_pct, Some(0));
     }
 
     #[test]
@@ -2539,6 +2770,8 @@ mod tests {
         assert!(HTML.contains("function tlsCell("));
         assert!(HTML.contains("/models"));
         assert!(HTML.contains("u.cpuHist || []"));
+        assert!(HTML.contains("obj.diskCap || t.disk"));
+        assert!(HTML.contains("<td>${displayName(s)}</td>"));
         assert!(HTML.contains("SPACE_STEPS"));
         assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
         assert!(!HTML.contains("Request space"));
@@ -2828,6 +3061,10 @@ mod tests {
         assert!(rbac.contains("metrics.k8s.io"));
         assert!(rbac.contains("cert-manager.io"));
         assert!(rbac.contains("certificates"));
+        assert!(rbac.contains("kind: ClusterRole"));
+        assert!(rbac.contains("nodes/proxy"));
+        assert!(!rbac.contains("\"nodes\""));
+        assert!(rbac.contains("bolster-operator-nodes"));
         assert!(!rbac.contains("resources: [\"secrets\"]"));
     }
 
@@ -2844,6 +3081,7 @@ mod tests {
             trusted_proxies: parse_cidrs("10.42.0.0/16"),
             client: None,
             usage_hist: Arc::new(Mutex::new(HashMap::new())),
+            net_prev: Arc::new(Mutex::new(HashMap::new())),
         };
         let empty = HeaderMap::new();
         assert!(mutate_ok(&app, lan, &empty));
