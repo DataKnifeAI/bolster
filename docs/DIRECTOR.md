@@ -61,7 +61,10 @@ human-proven. Delete removes that ConfigMap. Overlay STS `gateway` is the clone 
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.
 Models attach is Hermes Web on that space; director reads `model.provider` /
-`model.default` from `{name}-config` and can PUT the default. Usage CPU/memory come from metrics-server (`metrics.k8s.io`). Disk used is
+`model.default` from `{name}-config` and can PUT the default. One OpenAI-compatible
+URL (Billet, LiteRT, llama.cpp, or any `/v1`) writes `custom:openai` plus
+`custom_providers[].base_url`; catalog is GET `{base}/models`. Inference stays
+out of the pod. Usage CPU/memory come from metrics-server (`metrics.k8s.io`). Disk used is
 the space `stats` sidecar (`statvfs` on `/opt/data`); network is
 `/proc/net/dev` rx+tx delta against a 1 Gbps chrome cap. Director scrapes
 `http://{name}.{ns}.svc:9121/stats` (not Ingress, not `nodes/proxy`).

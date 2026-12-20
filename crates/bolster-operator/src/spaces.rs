@@ -1,6 +1,7 @@
 //! Live Hermes spaces from StatefulSets in the operator namespace.
 
 use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 
 use k8s_openapi::api::apps::v1::StatefulSet;
 use serde::{Deserialize, Serialize};
@@ -268,7 +269,23 @@ pub fn valid_model_id(s: &str) -> bool {
     let s = s.trim();
     (1..=128).contains(&s.len())
         && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | ':'))
+}
+
+fn yaml_quoted(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Hermes `model.provider` / `model.default` from a top-level `model:` block.
@@ -336,7 +353,7 @@ pub fn set_model_default(yaml: &str, model: &str) -> anyhow::Result<String> {
                 in_model = false;
                 if !replaced {
                     out.push_str("  default: ");
-                    out.push_str(model);
+                    out.push_str(&yaml_quoted(model));
                     out.push('\n');
                     replaced = true;
                 }
@@ -344,7 +361,7 @@ pub fn set_model_default(yaml: &str, model: &str) -> anyhow::Result<String> {
                 let indent = line.len() - trimmed.len();
                 out.push_str(&" ".repeat(indent));
                 out.push_str("default: ");
-                out.push_str(model);
+                out.push_str(&yaml_quoted(model));
                 out.push('\n');
                 replaced = true;
                 continue;
@@ -356,11 +373,348 @@ pub fn set_model_default(yaml: &str, model: &str) -> anyhow::Result<String> {
     if !replaced {
         anyhow::ensure!(saw_model, "config.yaml has no model block");
         out.push_str("  default: ");
-        out.push_str(model);
+        out.push_str(&yaml_quoted(model));
         out.push('\n');
     }
     let (_, default) = parse_model(&out);
     anyhow::ensure!(default == model, "model default not applied");
+    Ok(out)
+}
+
+fn is_top_level_key(line: &str) -> bool {
+    !line.is_empty()
+        && !line.starts_with(' ')
+        && !line.starts_with('\t')
+        && !line.trim_start().starts_with('#')
+}
+
+fn set_model_provider(yaml: &str, provider: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        (1..=64).contains(&provider.len())
+            && provider
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '-' | '_')),
+        "invalid provider"
+    );
+    let mut in_model = false;
+    let mut saw_model = false;
+    let mut replaced = false;
+    let mut out = String::new();
+    for line in yaml.lines() {
+        let trimmed = line.trim_start();
+        if is_top_level_model(line) {
+            in_model = true;
+            saw_model = true;
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        if in_model {
+            if is_top_level_key(line) && !trimmed.starts_with('#') {
+                in_model = false;
+                if !replaced {
+                    out.push_str("  provider: ");
+                    out.push_str(provider);
+                    out.push('\n');
+                    replaced = true;
+                }
+            } else if trimmed.starts_with("provider:") {
+                let indent = line.len() - trimmed.len();
+                out.push_str(&" ".repeat(indent));
+                out.push_str("provider: ");
+                out.push_str(provider);
+                out.push('\n');
+                replaced = true;
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !replaced {
+        anyhow::ensure!(saw_model, "config.yaml has no model block");
+        out.push_str("  provider: ");
+        out.push_str(provider);
+        out.push('\n');
+    }
+    let (got, _) = parse_model(&out);
+    anyhow::ensure!(got == provider, "model provider not applied");
+    Ok(out)
+}
+
+fn replace_top_level_block(yaml: &str, key: &str, block: &str) -> String {
+    let mut out = String::new();
+    let mut skipping = false;
+    let mut replaced = false;
+    for line in yaml.lines() {
+        if skipping {
+            if is_top_level_key(line) {
+                skipping = false;
+            } else {
+                continue;
+            }
+        }
+        if is_top_level_key(line) && line.trim().split('#').next().unwrap_or("").trim() == key {
+            out.push_str(block);
+            if !block.ends_with('\n') {
+                out.push('\n');
+            }
+            skipping = true;
+            replaced = true;
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if !replaced {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(block);
+        if !block.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn parse_custom_providers_field(yaml: &str, field: &str) -> String {
+    let mut in_block = false;
+    let mut in_openai = false;
+    for line in yaml.lines() {
+        if is_top_level_key(line) {
+            in_block = line.trim().starts_with("custom_providers:");
+            in_openai = false;
+            continue;
+        }
+        if !in_block {
+            continue;
+        }
+        let t = line.trim();
+        if t.starts_with("- name:") {
+            in_openai = t.trim_start_matches("- name:").trim().trim_matches('"') == "openai";
+            continue;
+        }
+        if !in_openai {
+            continue;
+        }
+        if let Some(v) = t.strip_prefix(field) {
+            if v.is_empty() || v.starts_with(char::is_whitespace) {
+                return v.trim().trim_matches('"').to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+pub fn parse_openai_base_url(yaml: &str) -> String {
+    parse_custom_providers_field(yaml, "base_url:")
+}
+
+pub fn parse_openai_api_key(yaml: &str) -> String {
+    parse_custom_providers_field(yaml, "api_key:")
+}
+
+pub fn valid_api_key(s: &str) -> bool {
+    s.is_empty()
+        || ((1..=256).contains(&s.len())
+            && s.chars()
+                .all(|c| c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '#')))
+}
+
+fn ipv4_denied(ip: std::net::Ipv4Addr) -> bool {
+    if ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_link_local()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+    {
+        return true;
+    }
+    let o = ip.octets();
+    // Cluster CIDRs: 10/8, 172.16/12. LAN inference stays 192.168/16.
+    // 0.0.0.0/8 (this-net) and 100.64/10 (CGNAT) are not LAN Billet.
+    o[0] == 0
+        || o[0] == 10
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 100 && (64..=127).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+}
+
+fn ipv6_denied(ip: std::net::Ipv6Addr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return true;
+    }
+    let o = ip.octets();
+    // fe80::/10 link-local; fc00::/7 unique-local.
+    if o[0] == 0xfe && o[1] & 0xc0 == 0x80 {
+        return true;
+    }
+    if o[0] & 0xfe == 0xfc {
+        return true;
+    }
+    // 64:ff9b::/96 NAT64.
+    if o[0] == 0 && o[1] == 0x64 && o[2] == 0xff && o[3] == 0x9b {
+        return true;
+    }
+    ip.to_ipv4_mapped().is_some_and(ipv4_denied)
+}
+
+fn domain_name_denied(d: &str) -> bool {
+    let d = d.to_ascii_lowercase();
+    d == "localhost"
+        || d == "kubernetes"
+        || d.ends_with(".localhost")
+        || d.ends_with(".cluster.local")
+        || d.ends_with(".svc")
+        || d == "metadata.google.internal"
+}
+
+fn ip_denied(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => ipv4_denied(v),
+        IpAddr::V6(v) => ipv6_denied(v),
+    }
+}
+
+/// Resolve `host` and return one allowed connect address. Fail closed if lookup
+/// fails, yields nothing, or any A/AAAA is denied — the fetch pins this IP.
+pub fn allowed_connect_addr(host: &str, port: u16) -> Option<SocketAddr> {
+    if host.is_empty() || domain_name_denied(host) {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return if ip_denied(ip) {
+            None
+        } else {
+            Some(SocketAddr::new(ip, port))
+        };
+    }
+    let Ok(addrs) = (host, port).to_socket_addrs() else {
+        return None;
+    };
+    let mut picked = None;
+    let mut n = 0usize;
+    for a in addrs {
+        n += 1;
+        if ip_denied(a.ip()) {
+            return None;
+        }
+        if picked.is_none() {
+            picked = Some(a);
+        }
+    }
+    if n == 0 {
+        None
+    } else {
+        picked
+    }
+}
+
+fn resolved_denied(host: &str) -> bool {
+    allowed_connect_addr(host, 0).is_none()
+}
+
+fn host_denied(host: url::Host<&str>) -> bool {
+    match host {
+        url::Host::Domain(d) => domain_name_denied(d) || resolved_denied(d),
+        url::Host::Ipv4(ip) => ipv4_denied(ip),
+        url::Host::Ipv6(ip) => ipv6_denied(ip),
+    }
+}
+
+/// OpenAI-compatible base URL. RFC1918 is allowed (LAN Billet / LiteRT).
+/// Loopback, link-local, multicast, userinfo, and in-cluster DNS are not.
+pub fn openai_endpoint(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if !(10..=256).contains(&s.len()) {
+        return None;
+    }
+    if s.chars()
+        .any(|c| c.is_whitespace() || matches!(c, '#' | '"' | '\\'))
+    {
+        return None;
+    }
+    let u = url::Url::parse(s).ok()?;
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return None;
+    }
+    if !u.username().is_empty() || u.password().is_some() {
+        return None;
+    }
+    if host_denied(u.host()?) {
+        return None;
+    }
+    Some(s.trim_end_matches('/').to_string())
+}
+
+/// ConfigMap `model.provider` for a Director subscription row.
+pub fn yaml_provider(id: &str) -> Option<&'static str> {
+    match id.trim() {
+        "nous" => Some("nous"),
+        "xai" | "xai-oauth" => Some("xai"),
+        "openai" | "chatgpt" | "codex" | "openai-codex" => Some("openai"),
+        "minimax" | "minimax-oauth" => Some("minimax"),
+        "qwen" | "qwen-oauth" => Some("qwen"),
+        _ => None,
+    }
+}
+
+/// Pin a cloud subscription and drop `custom_providers`.
+pub fn set_subscription(yaml: &str, provider_id: &str, model: &str) -> anyhow::Result<String> {
+    let provider = yaml_provider(provider_id).ok_or_else(|| anyhow::anyhow!("invalid provider"))?;
+    let yaml = set_model_default(yaml, model)?;
+    let yaml = set_model_provider(&yaml, provider)?;
+    let out = replace_top_level_block(&yaml, "custom_providers:", "");
+    let (got, default) = parse_model(&out);
+    anyhow::ensure!(got == provider && default == model);
+    anyhow::ensure!(
+        !out.lines()
+            .any(|l| l.trim().starts_with("custom_providers:")),
+        "custom_providers still present"
+    );
+    Ok(out)
+}
+
+pub fn openai_models_url(base: &str) -> Option<String> {
+    let b = openai_endpoint(base)?;
+    if b.ends_with("/models") {
+        Some(b)
+    } else {
+        Some(format!("{b}/models"))
+    }
+}
+
+/// Pin `custom:openai` plus `custom_providers` for Billet, LiteRT, or any `/v1`.
+pub fn set_openai_compat(
+    yaml: &str,
+    base_url: &str,
+    model: &str,
+    api_key: &str,
+) -> anyhow::Result<String> {
+    anyhow::ensure!(valid_model_id(model), "invalid model");
+    anyhow::ensure!(valid_api_key(api_key), "invalid api_key");
+    let base = openai_endpoint(base_url).ok_or_else(|| anyhow::anyhow!("invalid base_url"))?;
+    let yaml = set_model_default(yaml, model)?;
+    let yaml = set_model_provider(&yaml, "custom:openai")?;
+    let key = if !api_key.trim().is_empty() {
+        api_key.trim().to_string()
+    } else if openai_endpoint(&parse_openai_base_url(&yaml)).as_deref() == Some(base.as_str()) {
+        parse_openai_api_key(&yaml)
+    } else {
+        String::new()
+    };
+    anyhow::ensure!(valid_api_key(&key), "invalid api_key");
+    let block = format!(
+        "custom_providers:\n  - name: openai\n    base_url: {}\n    api_key: {}\n    models:\n      {}:\n        context_length: 65536\n",
+        yaml_quoted(&base),
+        yaml_quoted(&key),
+        yaml_quoted(model),
+    );
+    let out = replace_top_level_block(&yaml, "custom_providers:", &block);
+    anyhow::ensure!(parse_openai_base_url(&out) == base, "base_url not applied");
+    let (provider, default) = parse_model(&out);
+    anyhow::ensure!(provider == "custom:openai" && default == model);
     Ok(out)
 }
 
@@ -375,6 +729,11 @@ pub fn requests_for(size: &str) -> (&'static str, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yaml_quoted_escapes_quotes_and_backslashes() {
+        assert_eq!(yaml_quoted(r#"a"b\c"#), r#""a\"b\\c""#);
+    }
 
     #[test]
     fn size_classes_match_templates() {
@@ -422,5 +781,55 @@ mod tests {
         let nested = "other:\n  model:\n    default: sneaky\n";
         assert_eq!(parse_model(nested), (String::new(), String::new()));
         assert!(set_model_default(nested, "grok-4").is_err());
+    }
+
+    #[test]
+    fn openai_compat_rewrites_custom_providers() {
+        let yaml = "model:\n  provider: xai\n  default: grok-4.6\ndashboard:\n  enabled: true\ncustom_providers:\n  - name: billet\n    base_url: \"https://old.example/v1\"\n";
+        let next = set_openai_compat(yaml, "https://203.0.113.10/v1", "hermes3:8b", "").unwrap();
+        assert_eq!(
+            parse_model(&next),
+            ("custom:openai".into(), "hermes3:8b".into())
+        );
+        assert_eq!(parse_openai_base_url(&next), "https://203.0.113.10/v1");
+        assert!(next.contains("dashboard:"));
+        assert!(!next.contains("name: billet"));
+        assert!(openai_endpoint("http://192.168.3.10:18437/v1").is_some());
+        assert!(openai_endpoint("http://10.96.0.1:80/v1").is_none());
+        assert!(openai_endpoint("http://172.16.0.1:80/v1").is_none());
+        assert!(openai_endpoint("http://[fc00::1]/v1").is_none());
+        assert!(openai_endpoint("http://0.0.0.1/v1").is_none());
+        assert!(openai_endpoint("http://192.0.0.1/v1").is_none());
+        assert!(openai_endpoint("http://[64:ff9b::1]/v1").is_none());
+        assert!(allowed_connect_addr("192.168.3.10", 18437).is_some());
+        assert!(allowed_connect_addr("10.96.0.1", 80).is_none());
+        assert!(openai_endpoint("https://user:pass@evil/v1").is_none());
+        assert!(openai_endpoint("http://127.0.0.1:9/v1").is_none());
+        assert!(openai_endpoint("http://[::1]/v1").is_none());
+        assert!(openai_endpoint("http://[::ffff:127.0.0.1]/v1").is_none());
+        assert!(openai_endpoint("http://[fe80::1]/v1").is_none());
+        assert!(openai_endpoint("http://x.default.svc.cluster.local/v1").is_none());
+        assert!(openai_endpoint("http://127.0.0.1.nip.io/v1").is_none());
+        assert!(openai_endpoint("file:///etc/passwd").is_none());
+        assert_eq!(
+            openai_models_url("https://203.0.113.10/v1").as_deref(),
+            Some("https://203.0.113.10/v1/models")
+        );
+        let keyed =
+            set_openai_compat(yaml, "https://203.0.113.10/v1", "hermes3:8b", "sk-old").unwrap();
+        assert!(keyed.contains("sk-old"));
+        let moved = set_openai_compat(&keyed, "https://203.0.113.11/v1", "hermes3:8b", "").unwrap();
+        assert!(!moved.contains("sk-old"));
+        let same = set_openai_compat(&keyed, "https://203.0.113.10/v1", "hermes3:8b", "").unwrap();
+        assert!(same.contains("sk-old"));
+        let slash =
+            set_openai_compat(&keyed, "https://203.0.113.10/v1/", "hermes3:8b", "").unwrap();
+        assert!(slash.contains("sk-old"));
+        assert!(set_openai_compat(yaml, "http://localhost:18437/v1", "m", "").is_err());
+        assert!(set_openai_compat(yaml, "https://203.0.113.10/v1", "bad\nid", "").is_err());
+        let back = set_subscription(&next, "xai-oauth", "grok-4.6").unwrap();
+        assert_eq!(parse_model(&back), ("xai".into(), "grok-4.6".into()));
+        assert!(back.contains("dashboard:"));
+        assert!(!back.contains("custom_providers:"));
     }
 }
