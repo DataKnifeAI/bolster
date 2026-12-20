@@ -1673,14 +1673,15 @@ fn apply_net_rate(app: &App, name: &str, u: &mut UsageView, rx: u64, tx: u64, no
         return;
     };
     if let Some(old) = prev.get(name).copied() {
-        if rx >= old.rx && tx >= old.tx {
-            let dt = now.saturating_duration_since(old.at).as_secs_f64();
-            if dt >= 0.2 {
-                let bits = ((rx - old.rx) + (tx - old.tx)) as f64 * 8.0;
-                let mbps = bits / dt / 1_000_000.0;
-                u.net = Some(format_mbps(mbps));
-                u.net_pct = Some(((mbps / NET_CAP_MBPS) * 100.0).round().clamp(0.0, 100.0) as u8);
-            }
+        let dt = now.saturating_duration_since(old.at).as_secs_f64();
+        if dt >= 0.2 {
+            let bits = (rx
+                .saturating_sub(old.rx)
+                .saturating_add(tx.saturating_sub(old.tx))) as f64
+                * 8.0;
+            let mbps = bits / dt / 1_000_000.0;
+            u.net = Some(format_mbps(mbps));
+            u.net_pct = Some(((mbps / NET_CAP_MBPS) * 100.0).round().clamp(0.0, 100.0) as u8);
         }
     }
     prev.insert(name.to_string(), NetSample { rx, tx, at: now });
@@ -2752,6 +2753,14 @@ mod tests {
         apply_kubelet_totals(&app, &mut usage, later, t1);
         assert_eq!(usage["space-1"].net.as_deref(), Some("0.08 Mbps"));
         assert_eq!(usage["space-1"].net_pct, Some(0));
+        let t2 = t1 + Duration::from_secs(2);
+        let mut wrap = std::collections::BTreeMap::new();
+        wrap.insert(
+            "space-1".into(),
+            (28311552, 10737418240, 1000, 3574796 + 5034 + 25000),
+        );
+        apply_kubelet_totals(&app, &mut usage, wrap, t2);
+        assert_eq!(usage["space-1"].net.as_deref(), Some("0.10 Mbps"));
     }
 
     #[test]
