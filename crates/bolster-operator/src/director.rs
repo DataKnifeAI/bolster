@@ -1787,14 +1787,14 @@ fn operator_pod_image(pods: &[Pod]) -> Option<String> {
     }))
 }
 
-fn sts_stats_image(items: &[StatefulSet]) -> Option<String> {
-    pick_usable_image(items.iter().filter_map(|item| {
+fn sts_stats_image(item: &StatefulSet) -> Option<String> {
+    pick_usable_image(
         item.spec
             .as_ref()
             .and_then(|s| s.template.spec.as_ref())
             .and_then(|p| p.containers.iter().find(|c| c.name == STATS_CONTAINER))
-            .and_then(|c| c.image.clone())
-    }))
+            .and_then(|c| c.image.clone()),
+    )
 }
 
 async fn stats_image(app: &App) -> String {
@@ -1810,6 +1810,15 @@ async fn stats_image(app: &App) -> String {
         return String::new();
     };
     let pods: Api<Pod> = Api::namespaced(client.clone(), &app.namespace);
+    if let Ok(pod_name) = std::env::var("HOSTNAME") {
+        if dns_label(&pod_name) {
+            if let Ok(p) = pods.get(&pod_name).await {
+                if let Some(img) = operator_pod_image(std::slice::from_ref(&p)) {
+                    return img;
+                }
+            }
+        }
+    }
     let lp = ListParams::default().labels("app.kubernetes.io/name=bolster-operator");
     match pods.list(&lp).await {
         Ok(list) => {
@@ -1819,15 +1828,6 @@ async fn stats_image(app: &App) -> String {
         }
         Err(err) => {
             tracing::error!(error = %err, "list operator pods for stats image failed");
-        }
-    }
-    if let Ok(pod_name) = std::env::var("HOSTNAME") {
-        if dns_label(&pod_name) {
-            if let Ok(p) = pods.get(&pod_name).await {
-                if let Some(img) = operator_pod_image(std::slice::from_ref(&p)) {
-                    return img;
-                }
-            }
         }
     }
     String::new()
@@ -1846,10 +1846,7 @@ async fn ensure_space_stats(app: &App) {
             return;
         }
     };
-    let mut image = stats_image(app).await;
-    if !usable_stats_image(&image) {
-        image = sts_stats_image(&list).unwrap_or_default();
-    }
+    let discovered = stats_image(app).await;
     let pp = PatchParams::default();
     for item in list {
         if !is_hermes_gateway_sts(&item) && !is_worker_sts(&item) {
@@ -1868,6 +1865,11 @@ async fn ensure_space_stats(app: &App) {
                 .find(|c| c.name == STATS_CONTAINER)
                 .and_then(|c| c.image.clone())
         });
+        let image = if usable_stats_image(&discovered) {
+            discovered.clone()
+        } else {
+            sts_stats_image(&item).unwrap_or_default()
+        };
         let has_data = sts_has_data_volume(&item);
         if has_data && usable_stats_image(&image) && stats_now.as_deref() != Some(image.as_str()) {
             let Ok(mut v) = serde_json::to_value(&item) else {
@@ -3401,12 +3403,15 @@ mod tests {
         let digest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:9f5476e5");
         let latest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:latest");
         assert_eq!(
-            sts_stats_image(&[latest, digest.clone()]).as_deref(),
+            sts_stats_image(&digest).as_deref(),
             Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
         );
+        assert_eq!(sts_stats_image(&latest), None);
         let other = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:abc12345");
-        assert_eq!(sts_stats_image(&[digest, other]), None);
-        assert_eq!(sts_stats_image(&[]), None);
+        assert_eq!(
+            sts_stats_image(&other).as_deref(),
+            Some("harbor.dataknife.net/library/bolster-operator:abc12345")
+        );
     }
 
     #[test]
