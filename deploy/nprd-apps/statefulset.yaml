@@ -75,11 +75,11 @@ spec:
               readOnly: true
           resources:
             requests:
-              cpu: 250m
-              memory: 1Gi
+              cpu: "1"
+              memory: 2Gi
             limits:
-              cpu: "2"
-              memory: 4Gi
+              cpu: "4"
+              memory: 8Gi
           # HTTP /api/status may 401 once the session-token gate is on.
           readinessProbe:
             tcpSocket:
@@ -103,4 +103,5 @@ spec:
         storageClassName: truenas-csi-nfs
         resources:
           requests:
+            # Immutable on this live STS. Clones stamp disk from size templates.
             storage: 10Gi
