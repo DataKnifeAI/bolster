@@ -76,7 +76,7 @@ the space `stats` sidecar (`statvfs` on `/opt/data`); network is
 `/proc/net/dev` rx+tx delta against a 1 Gbps chrome cap. Director scrapes
 `http://{name}.{ns}.svc:9121/stats` (not Ingress, not `nodes/proxy`).
 Process list is not available yet. TLS expiry is `MM/DD/YY`. Spaces and Audit
-names are the 5-hex hash. Fleet workers are
+names are **Hermes \<hash\>**. Fleet workers are
 StatefulSets labeled `bolster.dataknife.ai/worker` (no Ingress, no Authentik).
 
 Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**
@@ -107,7 +107,7 @@ centered in the aside footer.
 
 Inspect packs: Hermes Web / Desktop / Copy URL, then start/stop, delete,
 request-increase (larger sets only). Size lives in Space stats (not Host /
-Runtime). List titles are **Hermes - \<hash\>** with a phase dot. Stop/Delete
+Runtime). List titles are **Hermes \<hash\>** (space, no dash) with a phase dot. Authentik App names match. Backend slug stays `hermes-<hash>`. Stop/Delete
 confirm as **Stop Space** / **Delete Space** (Worker on Fleet). Delete: *You
 will lose your data on …* plus red *This cannot be undone.*
 

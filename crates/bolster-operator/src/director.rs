@@ -3285,6 +3285,8 @@ mod tests {
         assert!(HTML.contains("u.cpuHist || []"));
         assert!(HTML.contains("obj.diskCap || t.disk"));
         assert!(HTML.contains("<td>${displayName(s)}</td>"));
+        assert!(HTML.contains("\"Hermes \" + h"));
+        assert!(!HTML.contains("Hermes - "));
         assert!(HTML.contains("SPACE_STEPS"));
         assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
         assert!(!HTML.contains("Request space"));

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bolster_crd::{
     adopt_oidc_slug, occupancy_from_slugs, oidc_backend_slug, oidc_backend_slug_legacy,
-    AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired, SPACE_HASH_HEX_LEN,
+    space_display_name, AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired, SPACE_HASH_HEX_LEN,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -156,13 +156,14 @@ impl Client {
             GRANT_AUTHORIZATION_CODE.to_string(),
             GRANT_REFRESH_TOKEN.to_string(),
         ];
-        let name = format!("{} Hermes", desired.application_name);
+        let name = desired.application_name.clone();
 
         if let Some(existing) = self.find_provider(&desired.client_id).await? {
-            let needs_patch = !existing
-                .grant_types
-                .iter()
-                .any(|g| g == GRANT_AUTHORIZATION_CODE)
+            let needs_patch = existing.name.as_deref().is_some_and(|n| n != name)
+                || !existing
+                    .grant_types
+                    .iter()
+                    .any(|g| g == GRANT_AUTHORIZATION_CODE)
                 || existing.client_type != CLIENT_TYPE_PUBLIC
                 || !redirect_has(&existing.redirect_uris, &desired.redirect_uri);
             if needs_patch {
@@ -183,7 +184,8 @@ impl Client {
                 tracing::info!(
                     pk = existing.pk,
                     client_id = %desired.client_id,
-                    "patched Authentik OAuth2 provider (grant_types/redirect/public)"
+                    name = %name,
+                    "patched Authentik OAuth2 provider (name/grant_types/redirect/public)"
                 );
                 return Ok((existing.pk, false, true));
             }
@@ -548,6 +550,8 @@ struct List<T> {
 struct Provider {
     pk: i32,
     #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
     client_id: String,
     #[serde(default)]
     client_type: String,
@@ -655,7 +659,7 @@ pub async fn ensure_space(
             .collect(),
         client_id: Some(format!("{chosen}-webapp")),
         application_slug: Some(chosen.clone()),
-        application_name: Some(agent.name.to_string()),
+        application_name: Some(space_display_name(agent)),
     };
     let five = oidc_backend_slug(agent);
     let sixteen = oidc_backend_slug_legacy(agent);
@@ -894,6 +898,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/api/v3/providers/oauth2/"))
             .and(body_partial_json(json!({
+                "name": "Hermes db121",
                 "client_id": "hermes-db121-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"]
@@ -915,13 +920,13 @@ mod tests {
             .and(path("/api/v3/core/applications/"))
             .and(body_partial_json(json!({
                 "slug": "hermes-db121",
-                "name": "gateway",
+                "name": "Hermes db121",
                 "provider": 7,
                 "policy_engine_mode": "any"
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "gateway",
+                "name": "Hermes db121",
                 "slug": "hermes-db121",
                 "provider": 7,
                 "policy_engine_mode": "any"
@@ -973,7 +978,7 @@ mod tests {
             .and(path("/api/v3/core/applications/hermes-db121/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "gateway",
+                "name": "Hermes db121",
                 "slug": "hermes-db121",
                 "provider": 7,
                 "policy_engine_mode": "any"
@@ -989,11 +994,79 @@ mod tests {
         Mock::given(method("PATCH"))
             .and(path("/api/v3/providers/oauth2/7/"))
             .and(body_partial_json(json!({
+                "name": "Hermes db121",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "client_type": "public"
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": 7,
+                "client_id": "hermes-db121-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let ensured = client.ensure(&desired()).await.unwrap();
+        assert!(!ensured.created_provider);
+        assert!(ensured.patched_provider);
+        assert_eq!(ensured.bound_users, vec!["lee"]);
+    }
+
+    #[tokio::test]
+    async fn patches_stale_provider_name() {
+        let server = MockServer::start().await;
+        stub_lookups(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([{
+                "pk": 7,
+                "name": "gateway Hermes",
+                "client_id": "hermes-db121-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback",
+                    "redirect_uri_type": "authorization"
+                }]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes-db121/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": "app-uuid",
+                "name": "Hermes db121",
+                "slug": "hermes-db121",
+                "provider": 7,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/policies/bindings/"))
+            .respond_with(list(json!([{ "user": 3, "enabled": true }])))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("PATCH"))
+            .and(path("/api/v3/providers/oauth2/7/"))
+            .and(body_partial_json(json!({
+                "name": "Hermes db121",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "client_type": "public"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": 7,
+                "name": "Hermes db121",
                 "client_id": "hermes-db121-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
@@ -1049,6 +1122,7 @@ mod tests {
             .and(path("/api/v3/providers/oauth2/"))
             .respond_with(list(json!([{
                 "pk": 7,
+                "name": "Hermes db121",
                 "client_id": "hermes-db121-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
@@ -1064,7 +1138,7 @@ mod tests {
             .and(path("/api/v3/core/applications/hermes-db121/"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": "app-uuid",
-                "name": "gateway",
+                "name": "Hermes db121",
                 "slug": "hermes-db121",
                 "provider": 7,
                 "policy_engine_mode": "any"
