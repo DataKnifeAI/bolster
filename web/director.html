@@ -480,6 +480,13 @@
 <div id="chart-tip"></div>
 <div class="modal" id="oauth" role="dialog" aria-modal="true" aria-labelledby="oauth-title"></div>
 <script>
+let hermesChannel = "latest";
+let hermesLatest = "";
+let HERMES_TAGS = [];
+const updatingAt = {};
+function resolveHermes() {
+  return hermesChannel && hermesChannel !== "latest" ? hermesChannel : hermesLatest;
+}
 const PROVIDERS = [
   { id: "nous", title: "Nous Portal", pitch: "One OAuth. Models and hosted tools on one bill.", featured: true },
   { id: "xai-oauth", title: "xAI Grok", pitch: "Click the link. SuperGrok or X Premium+ — no API key." },
@@ -575,13 +582,29 @@ function pendingReq(kind, name) {
   return sizeReqs.find(r => r.kind === kind && r.name === name && r.status === "pending");
 }
 spaces.forEach(s => { s.yaml = yamlFor(s); });
+function markUpdating(name) {
+  if (!updatingAt[name]) updatingAt[name] = Date.now();
+}
+function applyUpdating(x) {
+  if (!updatingAt[x.name]) return x;
+  const target = resolveHermes();
+  const ready = imageTag(x.image) === target && (x.phase === "running" || x.phase === "stopped");
+  if (ready && Date.now() - updatingAt[x.name] > 2000) {
+    delete updatingAt[x.name];
+    x.updating = false;
+    return x;
+  }
+  x.updating = true;
+  x._t0 = updatingAt[x.name];
+  return x;
+}
 function hydrate(s) {
   const x = blankSpace(s);
   x.yaml = x.yaml || yamlFor(x);
-  return x;
+  return applyUpdating(x);
 }
 function hydrateWorker(w) {
-  return blankWorker(w);
+  return applyUpdating(blankWorker(w));
 }
 async function apiJson(path, opt) {
   const r = await fetch(path, opt);
@@ -607,6 +630,21 @@ function applySettings(st) {
   if (!st || typeof st !== "object") return;
   if (st.templates) templates = st.templates;
   if (Array.isArray(st.sizeReqs)) sizeReqs = st.sizeReqs;
+  if (st.hermes) hermesChannel = st.hermes;
+  if (st.latest) hermesLatest = st.latest;
+  if (Array.isArray(st.tags) && st.tags.length) HERMES_TAGS = st.tags;
+}
+function imageTag(v) {
+  const s = String(v || "");
+  const t = s.split(":").pop();
+  return t && !t.includes("/") ? t : s;
+}
+function imageDrift(s) {
+  return s && s.kind !== "template" && imageTag(s.image) !== resolveHermes();
+}
+function spaceSub(x) {
+  if (x.phase === "provisioning") return provisionStepLabel(x, stepsFor(x));
+  return "";
 }
 async function loadWorkers() {
   try {
@@ -644,7 +682,7 @@ function createInFlight() { return createBusy || spaceCreating(); }
 let spacesPollTimer = 0;
 let spacesPollBusy = false;
 function spacesPollMs() {
-  const busy = spaceCreating() || workers.some(w => w.phase === "provisioning");
+  const busy = spaceCreating() || workers.some(w => w.phase === "provisioning") || Object.keys(updatingAt).length;
   return busy ? 2000 : 8000;
 }
 function armSpacesPoll() {
@@ -687,6 +725,7 @@ const ic = {
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12l5 5 9-9"/></svg>',
   space: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>',
   minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>',
+  get: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 20h14"/></svg>',
 };
 function displayName(s) {
   if (!s) return "";
@@ -797,6 +836,71 @@ function showTab(id) {
 }
 function copy(text) {
   navigator.clipboard.writeText(text).then(() => toast("copied")).catch(() => toast(text));
+}
+function confirmUpdate(kind, name) {
+  const label = kind === "worker" ? "Worker" : "Space";
+  const s = kind === "worker" ? workers.find(x => x.name === name) : spaces.find(x => x.name === name);
+  const who = esc(kind === "worker" ? ((s || {}).title || name) : displayName(s || { name }));
+  const from = esc(imageTag((s || {}).image));
+  const to = esc(resolveHermes());
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet">
+      <h2 id="oauth-title">Update ${label}</h2>
+      <p class="note">Restarts ${who} onto <b class="mono">${to}</b> (now ${from}). PVC stays.</p>
+      <div class="pack">
+        <button type="button" class="btn primary icon" data-image-ok="${esc(name)}" data-kind="${esc(kind)}" aria-label="Update ${label}">${ic.get}</button>
+        <button type="button" class="btn icon" data-oauth-close="1" aria-label="Cancel">${ic.x}</button>
+      </div>
+    </div>`;
+}
+function confirmUpdateAll() {
+  const n = spaces.filter(imageDrift).length + workers.filter(imageDrift).length;
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet">
+      <h2 id="oauth-title">Update all</h2>
+      <p class="note">${n} instance${n === 1 ? "" : "s"} behind <b class="mono">${esc(resolveHermes())}</b>. One at a time. PVC stays.</p>
+      <div class="pack">
+        <button type="button" class="btn primary icon" data-image-all="1" aria-label="Update all">${ic.get}</button>
+        <button type="button" class="btn icon" data-oauth-close="1" aria-label="Cancel">${ic.x}</button>
+      </div>
+    </div>`;
+}
+function runUpdate(kind, name) {
+  closeOauth();
+  const isWorker = kind === "worker";
+  markUpdating(name);
+  const path = isWorker
+    ? "/api/workers/" + encodeURIComponent(name) + "/image"
+    : "/api/spaces/" + encodeURIComponent(name) + "/image";
+  apiJson(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ to: "latest" }) })
+    .then(data => {
+      if (isWorker) applyWorkers(data);
+      else applySpaces(data);
+      const who = isWorker
+        ? ((workers.find(x => x.name === name) || {}).title || name)
+        : displayName(spaces.find(x => x.name === name) || { name });
+      toast("updating " + who);
+      waitUntil(isWorker ? "worker" : "space", name);
+      patchLive();
+    })
+    .catch(err => toast(String(err.message || err), "err"));
+}
+function runUpdateAll() {
+  closeOauth();
+  spaces.filter(imageDrift).forEach(s => markUpdating(s.name));
+  workers.filter(imageDrift).forEach(w => markUpdating(w.name));
+  apiJson("/api/updates/roll", { method: "POST" })
+    .then(async data => {
+      applySpaces(data);
+      await loadWorkers();
+      toast("rolling to " + resolveHermes());
+      patchLive();
+    })
+    .catch(err => toast(String(err.message || err), "err"));
 }
 function confirmStop(kind, name) {
   const label = kind === "worker" ? "Worker" : "Space";
@@ -911,7 +1015,18 @@ function nextHash() {
 }
 const SPACE_STEPS = ["Clone template", "Volume", "Start instance", "Publish URL"];
 const WORKER_STEPS = ["Clone template", "Volume", "Start instance"];
+const IMAGE_STEPS = ["Pull image", "Restart instance", "Health check"];
+function stepsFor(obj) {
+  return obj && obj.updating ? IMAGE_STEPS : SPACE_STEPS;
+}
 function createStep(obj, steps) {
+  if (obj && obj.updating) {
+    const target = resolveHermes();
+    const tag = imageTag(obj.image);
+    if (tag !== target) return 0;
+    if (obj.phase !== "running" && obj.phase !== "stopped") return Math.min(1, steps.length - 1);
+    return Math.min(2, steps.length - 1);
+  }
   if (!obj || obj.phase === "running") return steps.length;
   const bound = obj.pvc === "bound" || obj.pvc === "cluster" || obj.persist === true;
   if (bound && obj.replicas > 0) return Math.min(2, steps.length - 1);
@@ -919,7 +1034,8 @@ function createStep(obj, steps) {
   return 0;
 }
 function provisionPanel(obj, steps) {
-  if (!obj || obj.phase !== "provisioning") return "";
+  if (!obj) return "";
+  if (!obj.updating && obj.phase !== "provisioning") return "";
   const n = createStep(obj, steps);
   return `<div class="progress" role="progressbar" aria-valuetext="${esc(steps[Math.min(n, steps.length-1)] || "Creating")}"><i></i></div>
     <ol class="steps">${steps.map((lab,i) => `<li class="${i < n ? "ok" : i===n ? "on" : ""}">${esc(lab)}</li>`).join("")}</ol>`;
@@ -932,7 +1048,7 @@ async function waitUntil(kind, name) {
   }
   for (let i = 0; i < 40; i++) {
     const obj = isWorker ? workers.find(x => x.name === name) : spaces.find(x => x.name === name);
-    if (obj && obj.phase === "running") {
+    if (obj && obj.phase === "running" && !updatingAt[name]) {
       toast(isWorker ? "worker running" : ("space ready · " + (obj.hash || obj.name)));
       patchLive();
       return;
@@ -943,7 +1059,7 @@ async function waitUntil(kind, name) {
   }
   await (isWorker ? loadWorkers() : loadSpaces());
   const last = isWorker ? workers.find(x => x.name === name) : spaces.find(x => x.name === name);
-  if (last && last.phase === "running") {
+  if (last && last.phase === "running" && !updatingAt[name]) {
     toast(isWorker ? "worker running" : ("space ready · " + (last.hash || last.name)));
     patchLive();
     return;
@@ -966,36 +1082,6 @@ function requestSpace() {
     })
     .catch(err => toast(String(err.message || err)))
     .finally(() => { createBusy = false; heads(); patchLive(); });
-}
-function requestSpaceDemo() {
-  const warm = spaces.find(s => s.phase === "unclaimed");
-  if (warm) {
-    warm.owner = me; warm.phase = "running"; warm.last = "just now";
-    warm.note = "Taken from the warm pool. Owner is this Authentik session (" + me + ").";
-    selected = warm.name; auditPick = warm.name;
-    showTab("spaces"); toast("space ready · " + warm.slug);
-    return;
-  }
-  const n = spaces.filter(s => s.name.startsWith("space-")).length + 1;
-  const name = "space-" + n;
-  const hash = nextHash();
-  const slug = "hermes-" + hash;
-  const s = blankSpace({
-    name, hash, slug, url: urlFor(hash),
-    phase: "provisioning", owner: me, authentik: slug, client: slug + "-webapp",
-    pvc: "provisioning",
-    note: "Creating STS, PVC, Ingress " + hostFor(hash) + ", Authentik app. Operator ensures *.hermes.dataknife.net cert.",
-  });
-  s.yaml = yamlFor(s);
-  spaces.push(s);
-  selected = name; auditPick = name;
-  showTab("spaces"); toast("provisioning");
-  setTimeout(() => {
-    const x = spaces.find(z => z.name === name);
-    if (!x) return;
-    x.phase = "running"; x.pvc = "empty"; x.note = "Ready. Attach a model, then Desktop label Friday locally.";
-    render();
-  }, 1200);
 }
 function closeOauth() {
   clearTimeout(oauthTimer);
@@ -1444,7 +1530,7 @@ function spaceStats(s) {
     ])}
     ${statsGroup("Workload", [
       ["Model", (s.llm && s.llm.model) || "—"],
-      ["Image", s.image],
+      ["Image", imageDrift(s) ? `${esc(imageTag(s.image))} → ${esc(resolveHermes())}` : esc(imageTag(s.image) || "—")],
       ["Last", s.last],
       ["Created", s.created],
     ])}
@@ -1467,10 +1553,12 @@ function inspect(s, admin) {
         <button type="button" class="btn icon ${stopped ? "start" : "stop"}" ${s.owner ? "" : "disabled"} data-${stopped ? "toggle" : "stop"}="${s.name}" data-kind="space" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
         ${mineIt || admin ? `<button type="button" class="btn danger icon" data-delete="${s.name}" data-kind="space" aria-label="Delete">${ic.trash}</button>` : ""}
         ${mineIt && !admin ? sizeReqBtn(s) : ""}
+        ${mineIt || admin ? (imageDrift(s) && s.phase !== "provisioning" ? `<button type="button" class="btn icon" data-image="${s.name}" data-kind="space" aria-label="Update to ${esc(resolveHermes())}">${ic.get}</button>` : "") : ""}
+        ${imageDrift(s) && s.phase !== "provisioning" ? `<span class="tag">update available</span>` : ""}
         ${pending ? `<span class="tag">${pending.to} pending</span>` : ""}
       </div>
     </div>
-    ${provisionPanel(s, SPACE_STEPS)}
+    ${provisionPanel(s, s.updating ? IMAGE_STEPS : SPACE_STEPS)}
     ${admin ? sizeControls(s, true) : ""}
     ${s.phase === "provisioning" ? "" : (mineIt || admin ? usagePanel(s) : spaceStats(s))}
     ${mineIt ? `${connectPanel(s)}${advanced(s)}` : `<p class="note">${s.note}</p>`}`;
@@ -1490,7 +1578,7 @@ function renderSpaces() {
           <button type="button" class="row" aria-selected="${s && x.name === s.name}" data-pick="${x.name}">
             <div>
               <div class="n">${phaseDot(x.phase)}${displayName(x)}</div>
-              <div class="m">${x.phase === "provisioning" ? esc(provisionStepLabel(x, SPACE_STEPS)) : x.phase}</div>
+              <div class="m">${esc(spaceSub(x))}</div>
             </div>
           </button>`).join("") || '<div class="empty">No space yet. Create one.</div>'}
       </div>
@@ -1582,11 +1670,12 @@ function saveSizes(form) {
     next[id] = { cpu: form[id + "-cpu"].value, mem: form[id + "-mem"].value, disk: form[id + "-disk"].value };
   }
   templates = next;
+  const hermes = form.hermes ? form.hermes.value : hermesChannel;
   apiJson("/api/settings", {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ templates, sizeReqs }),
-  }).then(st => { applySettings(st); toast("sizes saved"); }).catch(err => toast(String(err.message || err)));
+    body: JSON.stringify({ templates, sizeReqs, hermes }),
+  }).then(st => { applySettings(st); toast("templates saved"); }).catch(err => toast(String(err.message || err)));
 }
 function renderAudit() {
   const fold = $("audit").querySelector("details.adv");
@@ -1596,8 +1685,12 @@ function renderAudit() {
   $("audit").innerHTML = `
     <div class="wrap">
       <h4 class="audit-h">Spaces</h4>
+      <div class="size-row" style="margin:0 0 12px">
+        <span class="cur">Hermes <b class="mono">${esc(resolveHermes())}</b>${hermesChannel === "latest" ? " · latest" : " · override"}${spaces.filter(imageDrift).length ? ` · ${spaces.filter(imageDrift).length} update available` : " · all current"}</span>
+        ${spaces.filter(imageDrift).length ? `<button type="button" class="btn primary icon" data-image-all-ask="1" aria-label="Update all">${ic.get}</button>` : ""}
+      </div>
       <table class="audit-table">
-        <thead><tr><th>Name</th><th>Owner</th><th>Size</th><th>Phase</th><th>Last</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Owner</th><th>Size</th><th>Image</th><th>Phase</th><th>Last</th><th></th></tr></thead>
         <tbody>
           ${rows.map(s => {
             const stopped = s.phase === "stopped";
@@ -1605,6 +1698,7 @@ function renderAudit() {
             <td>${displayName(s)}</td>
             <td class="mono">${s.owner || "—"}</td>
             <td class="mono">${s.size}</td>
+            <td class="mono">${esc(imageTag(s.image))}${imageDrift(s) ? " → " + esc(resolveHermes()) : ""}</td>
             <td><span class="st ${s.phase}">${s.phase}</span></td>
             <td>${s.last}</td>
             <td>
@@ -1615,7 +1709,7 @@ function renderAudit() {
               </div>
             </td>
           </tr>`;
-          }).join("") || '<tr><td colspan="6" class="empty">No spaces yet</td></tr>'}
+          }).join("") || '<tr><td colspan="7" class="empty">No spaces yet</td></tr>'}
         </tbody>
       </table>
       <div class="audit-foot">
@@ -1647,8 +1741,14 @@ function renderAudit() {
       <details class="adv"${auditTplOpen ? " open" : ""}>
         <summary>Template settings</summary>
         <div class="adv-body">
-          <p class="note" style="margin:0">Each size is the hard limit. Requests start at 1 CPU / 2Gi for every size. Save on edit.</p>
+          <p class="note" style="margin:0">Each size is the hard limit. Requests start at 1 CPU / 2Gi for every size. Hermes defaults to the latest stable tag at create. Save on edit.</p>
           <form data-sizes class="fields" style="max-width:36rem">
+            <div class="field wide"><label>Hermes</label>
+              <select name="hermes">
+                <option value="latest" ${hermesChannel === "latest" ? "selected" : ""}>Latest (${esc(hermesLatest)})</option>
+                ${HERMES_TAGS.map(t => `<option value="${t}" ${hermesChannel === t ? "selected" : ""}>${t}</option>`).join("")}
+              </select>
+            </div>
             ${SIZE_ORDER.map((id, i) => {
               const t = templates[id];
               const cap = id.charAt(0).toUpperCase() + id.slice(1);
@@ -1678,7 +1778,7 @@ function workerForm(w, isNew) {
       <div class="field"><label>Template</label>
         <select name="size">${SIZE_ORDER.map(id => `<option ${w.size===id?"selected":""}>${id}</option>`).join("")}</select>
       </div>
-      <div class="field"><label>Image</label><input name="image" value="${w.image}"></div>
+      <div class="field"><label>Hermes</label><input value="${esc(resolveHermes())}" disabled></div>
       <div class="field"><label>Model</label><input name="model" value="${w.model || ""}"></div>
       <div class="field"><label>Concurrency</label><input name="concurrency" type="number" min="1" max="16" value="${w.concurrency || 1}"></div>
       <div class="field"><label>Timeout</label><input name="timeout" value="${w.timeout || ""}"></div>
@@ -1700,7 +1800,7 @@ function readWorkerForm(form, w) {
   w.replicas = Number(d.get("replicas") || w.replicas);
   w.size = d.get("size") || w.size;
   if (!applySize(w, w.size)) { toast("unknown size"); return false; }
-  w.image = d.get("image") || w.image;
+  w.image = resolveHermes();
   w.persist = d.get("persist") === "on";
   w.board = d.get("board") || w.board;
   w.project = d.get("project") || w.project;
@@ -1748,9 +1848,11 @@ function inspectWorker(w) {
       <div class="pack">
         <button type="button" class="btn icon ${stopped ? "start" : "stop"}" data-${stopped ? "w-start" : "stop"}="${w.name}" data-kind="worker" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
         <button type="button" class="btn danger icon" data-delete="${w.name}" data-kind="worker" aria-label="Delete">${ic.trash}</button>
+        ${imageDrift(w) && w.phase !== "provisioning" ? `<button type="button" class="btn icon" data-image="${w.name}" data-kind="worker" aria-label="Update to ${esc(resolveHermes())}">${ic.get}</button>` : ""}
+        ${imageDrift(w) && w.phase !== "provisioning" ? `<span class="tag">update available</span>` : ""}
       </div>
     </div>
-    ${provisionPanel(w, WORKER_STEPS)}
+    ${provisionPanel(w, w.updating ? IMAGE_STEPS : WORKER_STEPS)}
     <div class="stats">
       ${statsGroup("Worker", [
         ["Status", `<span class="st ${w.phase}">${w.phase}</span>`],
@@ -1762,7 +1864,7 @@ function inspectWorker(w) {
       ${statsGroup("Workload", [
         ["Replicas", String(w.replicas)],
         ["Model", w.model || "—"],
-        ["Image", w.image],
+        ["Image", imageDrift(w) ? `${esc(imageTag(w.image))} → ${esc(resolveHermes())}` : esc(imageTag(w.image) || "—")],
         ["Persist", w.persist ? "on" : "off"],
       ])}
     </div>
@@ -1869,12 +1971,12 @@ function patchLive() {
     if (s) selected = s.name;
     const box = on.querySelector(".inspect");
     const wasPhase = box && box.dataset.phase;
-    if (!box || box.dataset.for !== (s ? s.name : "") || !patchList(on, list, selected, "data-pick", displayName, x => x.phase === "provisioning" ? provisionStepLabel(x, SPACE_STEPS) : x.phase)) {
+    if (!box || box.dataset.for !== (s ? s.name : "") || !patchList(on, list, selected, "data-pick", displayName, spaceSub)) {
       renderSpaces();
       return;
     }
     if (s) {
-      if (s.phase === "provisioning") patchProvision(box, s, SPACE_STEPS);
+      if (s.phase === "provisioning") patchProvision(box, s, stepsFor(s));
       else if (wasPhase === "provisioning") { renderSpaces(); return; }
       else patchUsageRoot(box, s);
       box.dataset.phase = s.phase;
@@ -1935,7 +2037,7 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-rep]");
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
     return;
@@ -1995,6 +2097,10 @@ document.body.addEventListener("click", (e) => {
     }).then(st => { applySettings(st); toast("requested " + to); render(); })
       .catch(err => toast(String(err.message || err)));
   }
+  else if (t.dataset.imageOk) runUpdate(t.dataset.kind || "space", t.dataset.imageOk);
+  else if (t.dataset.imageAllAsk) confirmUpdateAll();
+  else if (t.dataset.imageAll) runUpdateAll();
+  else if (t.dataset.image) confirmUpdate(t.dataset.kind || "space", t.dataset.image);
   else if (t.dataset.sizeReq) {
     const s = spaces.find(x => x.name === t.dataset.sizeReq);
     if (!s) return;

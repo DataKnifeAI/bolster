@@ -79,10 +79,9 @@ Process list is not available yet. TLS expiry is `MM/DD/YY`. Spaces and Audit
 names are **Hermes \<hash\>**. Fleet workers are
 StatefulSets labeled `bolster.dataknife.ai/worker` (no Ingress, no Authentik).
 
-Inspect CTAs: icon-only **Hermes Web** (browser glyph) and **Hermes Desktop**
-(monitor glyph), labels on hover. Official girl mark is the same for both
-surfaces — do not use it twice. Desktop deep link is `hermes://open/settings`.
-Pairing is paste HTTPS. One **Copy machine URL**.
+Inspect CTAs: icon-only **Hermes Web** and **Copy machine URL**. Drifted extra
+spaces add a download icon plus pack badge **update available**. Desktop pairing
+stays on Connect (Get Desktop); no inspect deeplink. Pairing is paste HTTPS.
 
 No Catalog pane. No ACP setup. Advanced is owner-only common settings + raw
 `config.yaml`.
@@ -105,12 +104,29 @@ Hermes grows with the work — on infrastructure you own.* Theme is one 36px
 Auto → Light → Dark icon next to red logout in the pagehead. Live pulse is
 centered in the aside footer.
 
-Inspect packs: Hermes Web / Desktop / Copy URL, then start/stop, delete,
-request-increase (larger sets only). Size lives in Space stats (not Host /
-Runtime). List titles are **Hermes \<hash\>** (space, no dash) with a phase dot. Authentik App names match. Backend slug stays `hermes-<hash>`. Stop/Delete
-confirm as **Stop Space** / **Delete Space** (Worker on Fleet). Delete: *You
-will lose your data on …* plus red *This cannot be undone.*
+Inspect packs: Hermes Web / Copy URL, then start/stop, delete, request-increase
+(larger sets only), plus Update when the instance is behind the resolved Hermes
+tag. Size lives in Space stats (not Host / Runtime). List titles are **Hermes
+\<hash\>** (space, no dash) with a phase dot. Authentik App names match.
+Backend slug stays `hermes-<hash>`. Stop/Delete confirm as **Stop Space** /
+**Delete Space** (Worker on Fleet). Delete: *You will lose your data on …* plus
+red *This cannot be undone.*
 
 Audit: Spaces table, one filter under the list, Requests, collapsible Template
-settings (**Limit** + small/medium/large, save on edit). Fleet matches Spaces
-split with extra worker controls; size is under Settings.
+settings (small/medium/large hard limits + Hermes channel, save on edit). Fleet
+matches Spaces split with extra worker controls; size is under Settings.
+
+## Hermes image
+
+Extra-space and worker Hermes tags are director settings, not the overlay STS
+`gateway` pin. Create stamps a concrete Hub `vX.Y.Z` (Template settings Hermes,
+default latest). Live instances keep that birth tag until owner/admin Update.
+Overlay apply does not roll extra STS. Slice 0 `gateway` is the clone template
+and cannot be updated (`PUT`/`POST` 409 `cannot update template`). PVC stays.
+
+GET `/api/settings` includes `latest` and `tags` from Docker Hub
+`nousresearch/hermes-agent` (release `vX.Y.Z` only; fallback `v1.0.4`). PUT
+`/api/spaces/{name}/image` `{to:"latest"}` (or a `vX.Y.Z`) Strategic-patches the
+hermes container image plus `kubectl.kubernetes.io/restartedAt`. Same for
+workers. POST `/api/updates/roll` walks drifted spaces then workers serially.
+Chrome mentions **update available** only as the inspect pack badge.
