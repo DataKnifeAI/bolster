@@ -1909,14 +1909,16 @@ fn sidecar_procs(v: &Value) -> Vec<Value> {
             if id.is_empty() {
                 return None;
             }
+            let kind = clip_field(p.get("kind").and_then(|x| x.as_str()).unwrap_or("proc"), 16);
+            let killable = kind != "hermes" && kind != "gateway" && kind != "worker";
             Some(json!({
                 "id": id,
-                "kind": clip_field(p.get("kind").and_then(|x| x.as_str()).unwrap_or("proc"), 16),
+                "kind": kind,
                 "name": clip_field(p.get("name").and_then(|x| x.as_str()).unwrap_or(""), 64),
                 "cpu": clip_field(p.get("cpu").and_then(|x| x.as_str()).unwrap_or(""), 16),
                 "mem": clip_field(p.get("mem").and_then(|x| x.as_str()).unwrap_or(""), 16),
                 "age": clip_field(p.get("age").and_then(|x| x.as_str()).unwrap_or(""), 16),
-                "killable": false,
+                "killable": killable,
             }))
         })
         .collect()
@@ -3222,16 +3224,19 @@ mod tests {
         let v = json!({
             "procs": [
                 {"id": "7", "kind": "hermes", "name": "python", "cpu": "3%", "mem": "80Mi", "age": "2h", "env": "SECRET"},
+                {"id": "9", "kind": "proc", "name": "bash", "cpu": "0%", "mem": "4Mi", "age": "1m"},
                 {"id": "", "name": "skip"},
                 {"kind": "proc"}
             ]
         });
         let out = sidecar_procs(&v);
-        assert_eq!(out.len(), 1);
+        assert_eq!(out.len(), 2);
         assert_eq!(out[0]["id"], "7");
         assert_eq!(out[0]["name"], "python");
         assert_eq!(out[0]["killable"], false);
         assert!(out[0].get("env").is_none());
+        assert_eq!(out[1]["id"], "9");
+        assert_eq!(out[1]["killable"], true);
     }
 
     #[test]
