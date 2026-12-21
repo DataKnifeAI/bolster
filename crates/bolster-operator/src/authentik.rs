@@ -184,7 +184,8 @@ impl Client {
                 tracing::info!(
                     pk = existing.pk,
                     client_id = %desired.client_id,
-                    "patched Authentik OAuth2 provider (grant_types/redirect/public)"
+                    name = %name,
+                    "patched Authentik OAuth2 provider (name/grant_types/redirect/public)"
                 );
                 return Ok((existing.pk, false, true));
             }
@@ -993,11 +994,79 @@ mod tests {
         Mock::given(method("PATCH"))
             .and(path("/api/v3/providers/oauth2/7/"))
             .and(body_partial_json(json!({
+                "name": "Hermes db121",
                 "grant_types": ["authorization_code", "refresh_token"],
                 "client_type": "public"
             })))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "pk": 7,
+                "client_id": "hermes-db121-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback"
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let ensured = client.ensure(&desired()).await.unwrap();
+        assert!(!ensured.created_provider);
+        assert!(ensured.patched_provider);
+        assert_eq!(ensured.bound_users, vec!["lee"]);
+    }
+
+    #[tokio::test]
+    async fn patches_stale_provider_name() {
+        let server = MockServer::start().await;
+        stub_lookups(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([{
+                "pk": 7,
+                "name": "gateway Hermes",
+                "client_id": "hermes-db121-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback",
+                    "redirect_uri_type": "authorization"
+                }]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes-db121/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": "app-uuid",
+                "name": "Hermes db121",
+                "slug": "hermes-db121",
+                "provider": 7,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/policies/bindings/"))
+            .respond_with(list(json!([{ "user": 3, "enabled": true }])))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("PATCH"))
+            .and(path("/api/v3/providers/oauth2/7/"))
+            .and(body_partial_json(json!({
+                "name": "Hermes db121",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "client_type": "public"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": 7,
+                "name": "Hermes db121",
                 "client_id": "hermes-db121-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
