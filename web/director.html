@@ -587,9 +587,15 @@ function markUpdating(name) {
 }
 function applyUpdating(x) {
   if (!updatingAt[x.name]) return x;
+  const age = Date.now() - updatingAt[x.name];
+  if (age > 90000) {
+    delete updatingAt[x.name];
+    x.updating = false;
+    return x;
+  }
   const target = resolveHermes();
   const ready = imageTag(x.image) === target && (x.phase === "running" || x.phase === "stopped");
-  if (ready && Date.now() - updatingAt[x.name] > 2000) {
+  if (ready && age > 2000) {
     delete updatingAt[x.name];
     x.updating = false;
     return x;
@@ -887,12 +893,16 @@ function runUpdate(kind, name) {
       waitUntil(isWorker ? "worker" : "space", name);
       patchLive();
     })
-    .catch(err => toast(String(err.message || err), "err"));
+    .catch(err => {
+      delete updatingAt[name];
+      toast(String(err.message || err), "err");
+      patchLive();
+    });
 }
 function runUpdateAll() {
   closeOauth();
-  spaces.filter(imageDrift).forEach(s => markUpdating(s.name));
-  workers.filter(imageDrift).forEach(w => markUpdating(w.name));
+  const names = spaces.filter(imageDrift).map(s => s.name).concat(workers.filter(imageDrift).map(w => w.name));
+  names.forEach(markUpdating);
   apiJson("/api/updates/roll", { method: "POST" })
     .then(async data => {
       applySpaces(data);
@@ -900,7 +910,11 @@ function runUpdateAll() {
       toast("rolling to " + resolveHermes());
       patchLive();
     })
-    .catch(err => toast(String(err.message || err), "err"));
+    .catch(err => {
+      names.forEach(n => { delete updatingAt[n]; });
+      toast(String(err.message || err), "err");
+      patchLive();
+    });
 }
 function confirmStop(kind, name) {
   const label = kind === "worker" ? "Worker" : "Space";

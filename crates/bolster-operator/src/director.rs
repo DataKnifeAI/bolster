@@ -434,7 +434,8 @@ async fn get_settings(State(app): State<Arc<App>>) -> Response {
 }
 
 async fn put_settings(State(app): State<Arc<App>>, Json(mut body): Json<Settings>) -> Response {
-    if body.hermes.trim().is_empty() {
+    body.hermes = body.hermes.trim().to_string();
+    if body.hermes.is_empty() {
         body.hermes = crate::hermes_image::default_hermes_channel();
     }
     if !hermes_channel_ok(&body.hermes) {
@@ -578,6 +579,8 @@ fn status_for(err: &anyhow::Error) -> StatusCode {
         || m.contains("not applied")
     {
         StatusCode::BAD_REQUEST
+    } else if m.contains("Hub tags unavailable") {
+        StatusCode::SERVICE_UNAVAILABLE
     } else {
         StatusCode::BAD_GATEWAY
     }
@@ -2885,17 +2888,17 @@ fn space_ingress(namespace: &str, name: &str, host: &str) -> Value {
 
 async fn settings_view(app: &App) -> anyhow::Result<SettingsView> {
     let settings = load_settings(app).await?;
-    let (latest, tags) = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
+    let catalog = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
     Ok(SettingsView {
         settings,
-        latest,
-        tags,
+        latest: catalog.latest,
+        tags: catalog.tags,
     })
 }
 
 async fn resolved_hermes_tag(settings: &Settings) -> anyhow::Result<String> {
-    let (latest, _) = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
-    resolve_hermes_tag(&settings.hermes, &latest)
+    let catalog = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
+    resolve_hermes_tag(&settings.hermes, &catalog)
 }
 
 async fn set_image(app: &App, name: &str, worker: bool, to: &str) -> anyhow::Result<()> {
@@ -2906,13 +2909,14 @@ async fn set_image(app: &App, name: &str, worker: bool, to: &str) -> anyhow::Res
     anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
     anyhow::ensure!(is_worker_sts(&item) == worker, "{name} kind mismatch");
     let settings = load_settings(app).await?;
-    let (latest, _) = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
-    let channel = if to.trim().is_empty() || to == "latest" {
+    let catalog = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
+    let trimmed = to.trim();
+    let channel = if trimmed.is_empty() || trimmed == "latest" {
         settings.hermes.as_str()
     } else {
-        to.trim()
+        trimmed
     };
-    let tag = resolve_hermes_tag(channel, &latest)?;
+    let tag = resolve_hermes_tag(channel, &catalog)?;
     if image_tag(&item) == tag {
         return Ok(());
     }
@@ -2934,19 +2938,28 @@ async fn roll_images(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let workers = load_workers(app).await?;
     let settings = load_settings(app).await?;
     let want = resolved_hermes_tag(&settings).await?;
+    let mut errs = Vec::new();
     for s in &spaces {
         if s.name == SLICE0_NAME || s.image == want {
             continue;
         }
-        set_image(app, &s.name, false, &want).await?;
+        if let Err(err) = set_image(app, &s.name, false, &want).await {
+            tracing::warn!(space = %s.name, error = %err, "image roll");
+            errs.push(format!("{}: {err}", s.name));
+        }
     }
     for w in &workers {
         if w.image == want {
             continue;
         }
-        set_image(app, &w.name, true, &want).await?;
+        if let Err(err) = set_image(app, &w.name, true, &want).await {
+            tracing::warn!(worker = %w.name, error = %err, "image roll");
+            errs.push(format!("{}: {err}", w.name));
+        }
     }
-    load_spaces(app).await
+    let spaces = load_spaces(app).await?;
+    anyhow::ensure!(errs.is_empty(), "image roll failed: {}", errs.join("; "));
+    Ok(spaces)
 }
 
 async fn set_size(

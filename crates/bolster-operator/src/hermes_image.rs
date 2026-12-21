@@ -58,14 +58,36 @@ pub fn pick_latest_tag(tags: &[String]) -> Option<String> {
         .map(|(_, t)| t)
 }
 
-pub fn resolve_hermes_tag(channel: &str, latest: &str) -> anyhow::Result<String> {
-    let tag = if channel.is_empty() || channel == "latest" {
-        latest
-    } else {
-        channel
-    };
-    anyhow::ensure!(is_release_tag(tag), "invalid Hermes tag");
-    Ok(tag.to_string())
+#[derive(Clone, Debug)]
+pub struct HermesCatalog {
+    pub latest: String,
+    pub tags: Vec<String>,
+    pub from_hub: bool,
+}
+
+impl HermesCatalog {
+    pub fn fallback(tag: &str) -> Self {
+        let tag = if is_release_tag(tag) {
+            tag.to_string()
+        } else {
+            HERMES_FALLBACK_TAG.into()
+        };
+        Self {
+            latest: tag.clone(),
+            tags: vec![tag],
+            from_hub: false,
+        }
+    }
+}
+
+pub fn resolve_hermes_tag(channel: &str, catalog: &HermesCatalog) -> anyhow::Result<String> {
+    if channel.is_empty() || channel == "latest" {
+        anyhow::ensure!(catalog.from_hub, "Hermes Hub tags unavailable");
+        anyhow::ensure!(is_release_tag(&catalog.latest), "invalid Hermes tag");
+        return Ok(catalog.latest.clone());
+    }
+    anyhow::ensure!(is_release_tag(channel), "invalid Hermes tag");
+    Ok(channel.to_string())
 }
 
 pub fn hermes_image_ref(current: &str, tag: &str) -> String {
@@ -73,6 +95,7 @@ pub fn hermes_image_ref(current: &str, tag: &str) -> String {
         Some((repo, t)) if !t.is_empty() && !t.contains('/') && !repo.is_empty() => {
             format!("{repo}:{tag}")
         }
+        _ if current.contains('/') => format!("{current}:{tag}"),
         _ => format!("{DEFAULT_HERMES_IMAGE}:{tag}"),
     }
 }
@@ -142,23 +165,26 @@ pub async fn fetch_hermes_tags(url: &str) -> anyhow::Result<(String, Vec<String>
     Ok((latest, tags))
 }
 
-pub async fn load_hermes_catalog(fallback: &str) -> (String, Vec<String>) {
-    if let Some(hit) = cached_catalog() {
-        return hit;
+pub async fn load_hermes_catalog(fallback: &str) -> HermesCatalog {
+    if let Some((latest, tags)) = cached_catalog() {
+        return HermesCatalog {
+            latest,
+            tags,
+            from_hub: true,
+        };
     }
     match fetch_hermes_tags(&tags_url()).await {
         Ok((latest, tags)) => {
             store_catalog(latest.clone(), tags.clone());
-            (latest, tags)
+            HermesCatalog {
+                latest,
+                tags,
+                from_hub: true,
+            }
         }
         Err(err) => {
             tracing::warn!(error = %err, "Hermes Hub tags unavailable");
-            let tag = if is_release_tag(fallback) {
-                fallback.to_string()
-            } else {
-                HERMES_FALLBACK_TAG.into()
-            };
-            (tag.clone(), vec![tag])
+            HermesCatalog::fallback(fallback)
         }
     }
 }
@@ -192,9 +218,31 @@ mod tests {
             hermes_image_ref("broken", "v1.0.8"),
             "docker.io/nousresearch/hermes-agent:v1.0.8"
         );
-        assert_eq!(resolve_hermes_tag("latest", "v1.0.8").unwrap(), "v1.0.8");
-        assert_eq!(resolve_hermes_tag("v1.0.4", "v1.0.8").unwrap(), "v1.0.4");
-        assert!(resolve_hermes_tag("latest", "main").is_err());
+        assert_eq!(
+            hermes_image_ref("registry:5000/hermes-agent", "v1.0.8"),
+            "registry:5000/hermes-agent:v1.0.8"
+        );
+        let hub = HermesCatalog {
+            latest: "v1.0.8".into(),
+            tags: vec!["v1.0.8".into()],
+            from_hub: true,
+        };
+        let down = HermesCatalog::fallback("v1.0.4");
+        assert_eq!(resolve_hermes_tag("latest", &hub).unwrap(), "v1.0.8");
+        assert_eq!(resolve_hermes_tag("v1.0.4", &hub).unwrap(), "v1.0.4");
+        assert!(resolve_hermes_tag(
+            "latest",
+            &HermesCatalog {
+                latest: "main".into(),
+                tags: vec!["main".into()],
+                from_hub: true,
+            }
+        )
+        .is_err());
+        assert!(resolve_hermes_tag("latest", &down).is_err());
+        assert_eq!(resolve_hermes_tag("v1.0.8", &down).unwrap(), "v1.0.8");
+        assert!(!down.from_hub);
+        assert_eq!(down.latest, "v1.0.4");
     }
 
     #[test]

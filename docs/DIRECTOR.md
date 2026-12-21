@@ -125,8 +125,11 @@ Overlay apply does not roll extra STS. Slice 0 `gateway` is the clone template
 and cannot be updated (`PUT`/`POST` 409 `cannot update template`). PVC stays.
 
 GET `/api/settings` includes `latest` and `tags` from Docker Hub
-`nousresearch/hermes-agent` (release `vX.Y.Z` only; fallback `v1.0.4`). PUT
+`nousresearch/hermes-agent` (release `vX.Y.Z` only; display fallback `v1.0.4`
+when Hub is down). Create, PUT `.../image`, and POST `/api/updates/roll` refuse
+`latest` unless Hub answered — they do not stamp or roll to the fallback. PUT
 `/api/spaces/{name}/image` `{to:"latest"}` (or a `vX.Y.Z`) Strategic-patches the
 hermes container image plus `kubectl.kubernetes.io/restartedAt`. Same for
-workers. POST `/api/updates/roll` walks drifted spaces then workers serially.
-Chrome mentions **update available** only as the inspect pack badge.
+workers. POST `/api/updates/roll` walks drifted spaces then workers serially
+and continues after a per-instance patch error. Chrome mentions **update
+available** only as the inspect pack badge.
