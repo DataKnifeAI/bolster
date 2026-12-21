@@ -10,10 +10,10 @@ mod auth;
 mod director;
 mod tls;
 pub use auth::{
-    adopt_oidc_slug, claim_space_hash, occupancy_from_agents, occupancy_from_slugs,
-    oidc_backend_slug, oidc_backend_slug_legacy, space_hash, space_ingress_host, space_public_url,
-    AgentAuthMode, AgentAuthSpec, AgentRef, AuthSpecError, OidcDesired, SpaceHashError,
-    SPACE_HASH_HEX_LEN, SPACE_INGRESS_WILDCARD,
+    adopt_oidc_slug, allocate_space_name, claim_space_hash, is_hash_name, occupancy_from_agents,
+    occupancy_from_slugs, oidc_backend_slug, oidc_backend_slug_legacy, space_hash,
+    space_ingress_host, space_public_url, AgentAuthMode, AgentAuthSpec, AgentRef, AuthSpecError,
+    OidcDesired, SpaceHashError, SPACE_HASH_HEX_LEN, SPACE_INGRESS_WILDCARD,
 };
 pub use director::{
     DIRECTOR_HTTP_PORT, DIRECTOR_PUBLIC_HOST, DIRECTOR_SERVICE_NAME, DIRECTOR_SERVICE_PORT,

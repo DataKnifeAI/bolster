@@ -139,7 +139,7 @@ export AUTHENTIK_TOKEN  # from the environment / a local file you already have
 export BOLSTER_CLUSTER
 export BOLSTER_NAMESPACE
 export BOLSTER_DEFAULT_OWNER
-export BOLSTER_AGENT_NAME=space-1
+export BOLSTER_AGENT_NAME=a1b2c
 export BOLSTER_OIDC_PUBLIC_URL
 # optional: export BOLSTER_OIDC_USERS=user1,user2
 cargo run -p bolster-operator -- authentik-ensure
@@ -149,7 +149,8 @@ That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
 `https://<hash>.hermes.dataknife.net/auth/callback`, bound to the space owner
 (or `BOLSTER_OIDC_USERS`). Users must already exist in Authentik. Authentik
-application name is the space name (`space-1`). Backend slug is `hermes-<hash>` of
+application name is the 5-hex space name. Backend slug is `hermes-<hash>`. Extra
+spaces use the hash as the k8s name; Slice 0 `gateway` still digests
 `cluster/namespace/name`. Ingress host is
 `<hash>.hermes.dataknife.net`. Keep
 `HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.

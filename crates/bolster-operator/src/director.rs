@@ -4,7 +4,7 @@
 //! chrome and SSA-applies `director` Service + Ingress `bolster.dataknife.net`
 //! (Traefik default wildcard; one label). Spaces are live StatefulSets.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,8 +17,9 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use bolster_crd::{
-    oidc_backend_slug, space_hash, space_ingress_host, space_public_url, AgentRef,
-    DIRECTOR_HTTP_PORT, DIRECTOR_PUBLIC_HOST, DIRECTOR_SERVICE_NAME, DIRECTOR_SERVICE_PORT,
+    allocate_space_name, oidc_backend_slug, space_hash, space_ingress_host, space_public_url,
+    AgentRef, DIRECTOR_HTTP_PORT, DIRECTOR_PUBLIC_HOST, DIRECTOR_SERVICE_NAME,
+    DIRECTOR_SERVICE_PORT,
 };
 use k8s_openapi::api::apps::v1::StatefulSet;
 use k8s_openapi::api::core::v1::{ConfigMap, PersistentVolumeClaim, Pod, Service};
@@ -32,14 +33,13 @@ use serde_json::{json, Value};
 
 use crate::spaces::{
     allowed_connect_addr, container_resources, default_settings, image_tag, is_hermes_gateway_sts,
-    is_worker_sts, llm_id, next_space_name, next_worker_name, openai_endpoint, openai_models_url,
-    parse_model, parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for,
-    set_model_default, set_openai_compat, set_subscription, size_fits, size_from_limits,
-    space_config_name, sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl,
-    BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM,
-    JOB_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM,
-    SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION,
-    WORKER_LABEL,
+    is_worker_sts, llm_id, next_worker_name, openai_endpoint, openai_models_url, parse_model,
+    parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for, set_model_default,
+    set_openai_compat, set_subscription, size_fits, size_from_limits, space_config_name,
+    sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION,
+    CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
+    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
+    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -924,19 +924,18 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         "gateway STS is not a Hermes space"
     );
     let existing = load_spaces(app).await?;
-    let names: Vec<String> = existing.iter().map(|s| s.name.clone()).collect();
-    let mut taken = names.clone();
-    let mut name = next_space_name(&taken);
-    loop {
-        let agent = app.agent(&name);
-        let hash = space_hash(agent);
-        if existing.iter().any(|s| s.hash == hash) {
-            taken.push(name.clone());
-            name = next_space_name(&taken);
-            continue;
+    let mut taken = HashSet::new();
+    for s in &existing {
+        taken.insert(s.name.clone());
+        if !s.hash.is_empty() {
+            taken.insert(s.hash.clone());
         }
-        break;
     }
+    let mix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = allocate_space_name(&app.cluster, &app.namespace, &app.owner, &taken, mix)?;
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
     let gateway_cm = cm_api.get(GATEWAY_CONFIG_CM).await?;
     let src = gateway_cm
