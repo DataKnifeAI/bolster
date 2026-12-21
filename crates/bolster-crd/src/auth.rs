@@ -39,8 +39,8 @@ pub struct AgentAuthSpec {
     /// Authentik application slug. Default: `hermes-<hash>` of cluster/ns/name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_slug: Option<String>,
-    /// Authentik application name. Default: Agent `metadata.name`.
-    /// Desktop connection labels are not this field.
+    /// Authentik application name. Default: `Hermes <hash>` (space, no dash).
+    /// Desktop connection labels are not this field. Backend slug is not this field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application_name: Option<String>,
 }
@@ -140,8 +140,8 @@ impl AgentAuthSpec {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or(agent.name)
-            .to_string();
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| space_display_name(agent));
 
         let client_id = self
             .client_id
@@ -218,6 +218,12 @@ pub fn allocate_space_name(
         }
     }
     Err(SpaceHashError::Exhausted)
+}
+
+/// Human title for Director chrome and Authentik App / provider.
+/// `Hermes <hash>` (space). Backend slug stays [`oidc_backend_slug`].
+pub fn space_display_name(agent: AgentRef<'_>) -> String {
+    format!("Hermes {}", space_hash(agent))
 }
 
 /// Backend Authentik / k8s slug: `hermes-<hash>`.
@@ -395,7 +401,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(d.application_slug, "hermes-db121");
-        assert_eq!(d.application_name, "gateway");
+        assert_eq!(d.application_name, "Hermes db121");
         assert_eq!(d.client_id, "hermes-db121-webapp");
         assert_eq!(d.redirect_uri, "https://hermes.dataknife.net/auth/callback");
         assert_ne!(d.application_slug, "gateway");
@@ -404,6 +410,7 @@ mod tests {
     #[test]
     fn space_identity_is_five_hex_hash_host() {
         assert_eq!(space_hash(GATEWAY), "db121");
+        assert_eq!(space_display_name(GATEWAY), "Hermes db121");
         assert_eq!(oidc_backend_slug(GATEWAY), "hermes-db121");
         assert_eq!(oidc_backend_slug_legacy(GATEWAY), "hermes-db121353fc0292ba");
         assert_eq!(adopt_oidc_slug(GATEWAY, &[]), "hermes-db121");
@@ -457,6 +464,7 @@ mod tests {
         assert!(!is_hash_name("gateway"));
         assert!(!is_hash_name("space-1"));
         assert_eq!(space_hash(extra), "a1b2c");
+        assert_eq!(space_display_name(extra), "Hermes a1b2c");
         assert_eq!(oidc_backend_slug(extra), "hermes-a1b2c");
         assert_eq!(space_ingress_host(extra), "a1b2c.hermes.dataknife.net");
         let empty = std::collections::HashSet::new();
@@ -521,7 +529,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(d.application_slug, "hermes");
-        assert_eq!(d.application_name, "gateway");
+        assert_eq!(d.application_name, "Hermes db121");
         assert_eq!(d.client_id, "hermes-webapp");
         assert_eq!(d.allowed_users, vec!["lee"]);
     }

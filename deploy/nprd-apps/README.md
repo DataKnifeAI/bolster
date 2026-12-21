@@ -149,7 +149,7 @@ That call is idempotent: public PKCE, `grant_types` always include
 `authorization_code` (empty grants caused SSO "malformed request"), redirect
 `https://<hash>.hermes.dataknife.net/auth/callback`, bound to the space owner
 (or `BOLSTER_OIDC_USERS`). Users must already exist in Authentik. Authentik
-application name is the 5-hex space name. Backend slug is `hermes-<hash>`. Extra
+application name is **Hermes \<hash\>** (space). Backend slug is `hermes-<hash>`. Extra
 spaces use the hash as the k8s name; Slice 0 `gateway` still digests
 `cluster/namespace/name`. Ingress host is
 `<hash>.hermes.dataknife.net`. Keep

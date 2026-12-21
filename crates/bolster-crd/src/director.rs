@@ -77,10 +77,11 @@ mod tests {
         assert!(HTML.contains("provisionStepLabel"));
         assert!(HTML.contains("inspectTitle"));
         assert!(HTML.contains("p.killable"));
-        assert!(HTML.contains("s.hash || s.name"));
+        assert!(HTML.contains("\"Hermes \" + h"));
         assert!(HTML.contains("<td>${displayName(s)}</td>"));
         assert!(HTML.contains("obj.diskCap || t.disk"));
         assert!(!HTML.contains("Hermes - "));
+        assert!(!HTML.contains("return s.hash || s.name;"));
         assert!(HTML.contains("function nextHash()"));
         assert!(HTML.contains("space hash collision"));
         assert!(

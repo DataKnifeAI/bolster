@@ -75,7 +75,7 @@ request / start-stop / delete / size hit live STS (1-user `lee` until director
 SSO).
 
 - [x] Spaces / Models / Audit / Fleet chrome, Authentik Sign in / Log out
-- [x] Identity: 5-hex hash, slug `hermes-<hash>`, host `<hash>.hermes.dataknife.net`
+- [x] Identity: display **Hermes \<hash\>**, slug `hermes-<hash>`, host `<hash>.hermes.dataknife.net`
 - [x] Operator Certificate `*.hermes.dataknife.net` (Let's Encrypt DNS-01)
 - [x] Director HTTP at `https://bolster.dataknife.net` (operator-owned Ingress)
 - [x] List live STS; request / toggle / delete / size against cluster (1-user)

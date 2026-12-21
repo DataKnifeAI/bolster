@@ -104,8 +104,7 @@ agents and Bolster will not grow a Coder adapter.
 
 Self-service is [`web/director.html`](../web/director.html) ([DIRECTOR.md](DIRECTOR.md)).
 GitOps once is `AgentClass` + `AgentFleet`. Users SSO, **Request space**,
-start/stop, open Hermes Web / Hermes Desktop. List titles are **Hermes -
-\<hash\>**. Owner is the IdP username at request time. Isolation is one owner
+start/stop, open Hermes Web / Hermes Desktop. List titles are **Hermes \<hash\>** (space). Backend slug is `hermes-<hash>`. Owner is the IdP username at request time. Isolation is one owner
 per space URL. List / request / start-stop / delete / size hit live STS (1-user,
 `BOLSTER_DEFAULT_OWNER=lee`, until director SSO).
 

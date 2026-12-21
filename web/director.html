@@ -697,7 +697,9 @@ const ic = {
 };
 function displayName(s) {
   if (!s) return "";
-  return s.hash || s.name;
+  const h = s.hash || s.name;
+  if (/^[0-9a-f]{5}$/.test(h)) return "Hermes " + h;
+  return h;
 }
 function provisionStepLabel(obj, steps) {
   const list = steps || SPACE_STEPS;
@@ -706,7 +708,6 @@ function provisionStepLabel(obj, steps) {
 }
 function inspectTitle(s) {
   if (!s) return "";
-  if (s.phase === "provisioning") return s.name || displayName(s);
   return displayName(s);
 }
 function tlsCell(s) {
