@@ -69,7 +69,12 @@ mod tests {
         assert!(HTML.contains("hermes-db121"));
         assert!(HTML.contains("function tlsCell("));
         assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
-        assert!(HTML.contains("aria-label=\"Create Space\""));
+        assert!(HTML.contains("Create Space"));
+        assert!(HTML.contains("createBusy"));
+        assert!(HTML.contains("Creating space"));
+        assert!(HTML.contains("pluspin"));
+        assert!(HTML.contains("Creating…"));
+        assert!(HTML.contains("p.killable"));
         assert!(HTML.contains("s.hash || s.name"));
         assert!(HTML.contains("<td>${displayName(s)}</td>"));
         assert!(HTML.contains("obj.diskCap || t.disk"));

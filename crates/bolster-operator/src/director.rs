@@ -666,7 +666,7 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &app.namespace);
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
-    let usage = load_usage(app, &client, &app.namespace).await;
+    let (usage, procs) = load_usage(app, &client, &app.namespace).await;
     let tls = load_tls(&client, &app.namespace).await;
     let cms = match cm_api.list(&ListParams::default()).await {
         Ok(list) => list.items,
@@ -792,7 +792,7 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             llm,
             usage: u,
             tls: tls.clone(),
-            procs: Vec::new(),
+            procs: procs.get(&name).cloned().unwrap_or_default(),
             name,
             hash,
             slug,
@@ -1126,6 +1126,7 @@ fn inject_stats_sidecar(sts: &mut Value, image: &str) {
             s.push(json!({ "name": STATS_PULL_SECRET }));
         }
     }
+    spec["shareProcessNamespace"] = json!(true);
 }
 
 fn stats_container(image: &str) -> Value {
@@ -1796,10 +1797,13 @@ async fn load_usage(
     app: &App,
     client: &Client,
     ns: &str,
-) -> std::collections::BTreeMap<String, UsageView> {
+) -> (
+    std::collections::BTreeMap<String, UsageView>,
+    std::collections::BTreeMap<String, Vec<Value>>,
+) {
     let mut usage = load_pod_usage(client, ns).await;
-    merge_sidecar_stats(app, client, ns, &mut usage).await;
-    usage
+    let procs = merge_sidecar_stats(app, client, ns, &mut usage).await;
+    (usage, procs)
 }
 
 fn dns_label(s: &str) -> bool {
@@ -1811,21 +1815,21 @@ async fn merge_sidecar_stats(
     client: &Client,
     ns: &str,
     usage: &mut std::collections::BTreeMap<String, UsageView>,
-) {
+) -> std::collections::BTreeMap<String, Vec<Value>> {
     if !dns_label(ns) {
-        return;
+        return std::collections::BTreeMap::new();
     }
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), ns);
     let list = match sts_api.list(&ListParams::default()).await {
         Ok(list) => list.items,
-        Err(_) => return,
+        Err(_) => return std::collections::BTreeMap::new(),
     };
     let http = match reqwest::Client::builder()
         .timeout(Duration::from_millis(400))
         .build()
     {
         Ok(c) => c,
-        Err(_) => return,
+        Err(_) => return std::collections::BTreeMap::new(),
     };
     let mut names = Vec::new();
     for item in list {
@@ -1853,27 +1857,68 @@ async fn merge_sidecar_stats(
     }
     let mut totals: std::collections::BTreeMap<String, (u64, u64, u64, u64)> =
         std::collections::BTreeMap::new();
+    let mut procs: std::collections::BTreeMap<String, Vec<Value>> =
+        std::collections::BTreeMap::new();
     while let Some(joined) = set.join_next().await {
         if let Ok(Some((name, stats))) = joined {
-            totals.insert(name, stats);
+            totals.insert(
+                name.clone(),
+                (stats.disk_used, stats.disk_cap, stats.rx, stats.tx),
+            );
+            if !stats.procs.is_empty() {
+                procs.insert(name, stats.procs);
+            }
         }
     }
     apply_disk_net_totals(app, usage, totals, Instant::now());
+    procs
 }
 
-async fn fetch_sidecar_stats(
-    http: &reqwest::Client,
-    ns: &str,
-    name: &str,
-) -> Option<(u64, u64, u64, u64)> {
+struct SidecarSnap {
+    disk_used: u64,
+    disk_cap: u64,
+    rx: u64,
+    tx: u64,
+    procs: Vec<Value>,
+}
+
+async fn fetch_sidecar_stats(http: &reqwest::Client, ns: &str, name: &str) -> Option<SidecarSnap> {
     let url = format!("http://{name}.{ns}.svc:{STATS_PORT}/stats");
     let v: Value = http.get(url).send().await.ok()?.json().await.ok()?;
-    Some((
-        json_u64(v.get("diskUsed")),
-        json_u64(v.get("diskCap")),
-        json_u64(v.get("rxBytes")),
-        json_u64(v.get("txBytes")),
-    ))
+    Some(SidecarSnap {
+        disk_used: json_u64(v.get("diskUsed")),
+        disk_cap: json_u64(v.get("diskCap")),
+        rx: json_u64(v.get("rxBytes")),
+        tx: json_u64(v.get("txBytes")),
+        procs: sidecar_procs(&v),
+    })
+}
+
+fn clip_field(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+fn sidecar_procs(v: &Value) -> Vec<Value> {
+    let Some(arr) = v.get("procs").and_then(|x| x.as_array()) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .take(16)
+        .filter_map(|p| {
+            let id = clip_field(p.get("id").and_then(|x| x.as_str()).unwrap_or(""), 32);
+            if id.is_empty() {
+                return None;
+            }
+            Some(json!({
+                "id": id,
+                "kind": clip_field(p.get("kind").and_then(|x| x.as_str()).unwrap_or("proc"), 16),
+                "name": clip_field(p.get("name").and_then(|x| x.as_str()).unwrap_or(""), 64),
+                "cpu": clip_field(p.get("cpu").and_then(|x| x.as_str()).unwrap_or(""), 16),
+                "mem": clip_field(p.get("mem").and_then(|x| x.as_str()).unwrap_or(""), 16),
+                "age": clip_field(p.get("age").and_then(|x| x.as_str()).unwrap_or(""), 16),
+            }))
+        })
+        .collect()
 }
 
 fn apply_disk_net_totals(
@@ -2017,7 +2062,11 @@ async fn ensure_space_stats(app: &App) {
             sts_stats_image(&item).unwrap_or_default()
         };
         let has_data = sts_has_data_volume(&item);
-        if has_data && usable_stats_image(&image) && stats_now.as_deref() != Some(image.as_str()) {
+        let share = tpl.and_then(|p| p.share_process_namespace).unwrap_or(false);
+        if has_data
+            && usable_stats_image(&image)
+            && (stats_now.as_deref() != Some(image.as_str()) || !share)
+        {
             let Ok(mut v) = serde_json::to_value(&item) else {
                 continue;
             };
@@ -2026,6 +2075,7 @@ async fn ensure_space_stats(app: &App) {
                 "spec": {
                     "template": {
                         "spec": {
+                            "shareProcessNamespace": true,
                             "containers": v["spec"]["template"]["spec"]["containers"],
                             "imagePullSecrets": [{ "name": STATS_PULL_SECRET }]
                         }
@@ -2109,7 +2159,7 @@ async fn load_workers(app: &App) -> anyhow::Result<Vec<WorkerView>> {
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &app.namespace);
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
-    let usage = load_usage(app, &client, &app.namespace).await;
+    let (usage, procs) = load_usage(app, &client, &app.namespace).await;
     let list = sts_api.list(&ListParams::default()).await?;
     let mut out = Vec::new();
     for item in list {
@@ -2184,7 +2234,7 @@ async fn load_workers(app: &App) -> anyhow::Result<Vec<WorkerView>> {
                 .as_ref()
                 .and_then(|a| a.get(OWNER_ANNOTATION).cloned())
                 .unwrap_or_else(|| app.owner.clone()),
-            procs: Vec::new(),
+            procs: procs.get(&name).cloned().unwrap_or_default(),
             usage: u,
             name,
             phase: phase.into(),
@@ -3167,6 +3217,22 @@ mod tests {
     }
 
     #[test]
+    fn sidecar_procs_keeps_id_name_and_drops_junk() {
+        let v = json!({
+            "procs": [
+                {"id": "7", "kind": "hermes", "name": "python", "cpu": "3%", "mem": "80Mi", "age": "2h", "env": "SECRET"},
+                {"id": "", "name": "skip"},
+                {"kind": "proc"}
+            ]
+        });
+        let out = sidecar_procs(&v);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["id"], "7");
+        assert_eq!(out[0]["name"], "python");
+        assert!(out[0].get("env").is_none());
+    }
+
+    #[test]
     fn html_is_baked_into_operator() {
         assert!(HTML.contains("<title>Bolster · Director</title>"));
         assert!(HTML.contains("fetch(\"/api/spaces\")"));
@@ -3178,7 +3244,12 @@ mod tests {
         assert!(HTML.contains("s.kind !== \"template\" && (auditFilter"));
         assert!(HTML.contains("No spaces yet"));
         assert!(HTML.contains("data-sizes class=\"fields\""));
-        assert!(HTML.contains("aria-label=\"Create Space\""));
+        assert!(HTML.contains("Create Space"));
+        assert!(HTML.contains("createBusy"));
+        assert!(HTML.contains("Creating space"));
+        assert!(HTML.contains("pluspin"));
+        assert!(HTML.contains("Creating…"));
+        assert!(HTML.contains("p.killable"));
         assert!(HTML.contains("function tlsCell("));
         assert!(HTML.contains("/models"));
         assert!(HTML.contains("OpenAI-compatible"));
@@ -3501,6 +3572,7 @@ mod tests {
             .map(|c| c["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["hermes", "stats"]);
+        assert_eq!(v["spec"]["template"]["spec"]["shareProcessNamespace"], true);
     }
 
     fn pod_with_image(name: &str, image: &str) -> Pod {
