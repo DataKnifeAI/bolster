@@ -163,5 +163,9 @@ mod tests {
         assert!(!HTML.contains("const MOCK"));
         assert!(!HTML.contains("MOCK_SEED"));
         assert!(!HTML.contains("requestSpaceDemo"));
+        assert!(HTML.contains("function upgradePanel"));
+        assert!(HTML.contains("function patchUpgrade"));
+        assert!(HTML.contains("/assets/hermes-girl-panel.mp4"));
+        assert!(HTML.contains("upgrade-mascot"));
     }
 }
