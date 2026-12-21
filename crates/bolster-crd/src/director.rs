@@ -147,6 +147,8 @@ mod tests {
     #[test]
     fn chrome_hermes_update_is_latest_at_create() {
         assert!(HTML.contains("function resolveHermes()"));
+        assert!(HTML.contains("function hermesSelect()"));
+        assert!(HTML.contains("!tags.includes(hermesChannel)"));
         assert!(HTML.contains("data-image"));
         assert!(HTML.contains("IMAGE_STEPS"));
         assert!(HTML.contains("ic.get"));

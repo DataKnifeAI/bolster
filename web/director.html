@@ -487,6 +487,11 @@ const updatingAt = {};
 function resolveHermes() {
   return hermesChannel && hermesChannel !== "latest" ? hermesChannel : hermesLatest;
 }
+function hermesSelect() {
+  const tags = HERMES_TAGS.slice();
+  if (hermesChannel && hermesChannel !== "latest" && !tags.includes(hermesChannel)) tags.unshift(hermesChannel);
+  return `<option value="latest" ${hermesChannel === "latest" ? "selected" : ""}>Latest (${esc(hermesLatest)})</option>${tags.map(t => `<option value="${esc(t)}" ${hermesChannel === t ? "selected" : ""}>${esc(t)}</option>`).join("")}`;
+}
 const PROVIDERS = [
   { id: "nous", title: "Nous Portal", pitch: "One OAuth. Models and hosted tools on one bill.", featured: true },
   { id: "xai-oauth", title: "xAI Grok", pitch: "Click the link. SuperGrok or X Premium+ — no API key." },
@@ -646,7 +651,8 @@ function imageTag(v) {
   return t && !t.includes("/") ? t : s;
 }
 function imageDrift(s) {
-  return s && s.kind !== "template" && imageTag(s.image) !== resolveHermes();
+  const want = resolveHermes();
+  return s && s.kind !== "template" && !!want && imageTag(s.image) !== want;
 }
 function spaceSub(x) {
   if (x.phase === "provisioning") return provisionStepLabel(x, stepsFor(x));
@@ -1758,10 +1764,7 @@ function renderAudit() {
           <p class="note" style="margin:0">Each size is the hard limit. Requests start at 1 CPU / 2Gi for every size. Hermes defaults to the latest stable tag at create. Save on edit.</p>
           <form data-sizes class="fields" style="max-width:36rem">
             <div class="field wide"><label>Hermes</label>
-              <select name="hermes">
-                <option value="latest" ${hermesChannel === "latest" ? "selected" : ""}>Latest (${esc(hermesLatest)})</option>
-                ${HERMES_TAGS.map(t => `<option value="${t}" ${hermesChannel === t ? "selected" : ""}>${t}</option>`).join("")}
-              </select>
+              <select name="hermes">${hermesSelect()}</select>
             </div>
             ${SIZE_ORDER.map((id, i) => {
               const t = templates[id];
