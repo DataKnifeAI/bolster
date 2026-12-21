@@ -269,7 +269,11 @@ fn display_proc_name(comm: &str, cmdline: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or(comm);
     let mut s = base.to_string();
-    s.truncate(48);
+    let mut n = 48.min(s.len());
+    while n > 0 && !s.is_char_boundary(n) {
+        n -= 1;
+    }
+    s.truncate(n);
     if s.is_empty() {
         comm.chars().take(48).collect()
     } else {
@@ -288,7 +292,11 @@ fn decode_cmdline(raw: &[u8]) -> String {
         }
         out.push_str(&String::from_utf8_lossy(part));
         if out.len() > 160 {
-            out.truncate(160);
+            let mut n = 160.min(out.len());
+            while n > 0 && !out.is_char_boundary(n) {
+                n -= 1;
+            }
+            out.truncate(n);
             break;
         }
     }
@@ -425,6 +433,16 @@ Inter-|   Receive                                                |  Transmit
             "hermes"
         );
         assert_eq!(proc_kind("bash", "/bin/bash"), "proc");
+    }
+
+    #[test]
+    fn decode_cmdline_truncates_on_char_boundary() {
+        let mut raw = vec![b'x'; 159];
+        raw.extend("😀".as_bytes());
+        raw.push(0);
+        let s = decode_cmdline(&raw);
+        assert!(s.len() <= 160);
+        assert!(s.is_char_boundary(s.len()));
     }
 
     #[test]

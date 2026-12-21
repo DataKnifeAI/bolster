@@ -1916,6 +1916,7 @@ fn sidecar_procs(v: &Value) -> Vec<Value> {
                 "cpu": clip_field(p.get("cpu").and_then(|x| x.as_str()).unwrap_or(""), 16),
                 "mem": clip_field(p.get("mem").and_then(|x| x.as_str()).unwrap_or(""), 16),
                 "age": clip_field(p.get("age").and_then(|x| x.as_str()).unwrap_or(""), 16),
+                "killable": false,
             }))
         })
         .collect()
@@ -3229,6 +3230,7 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["id"], "7");
         assert_eq!(out[0]["name"], "python");
+        assert_eq!(out[0]["killable"], false);
         assert!(out[0].get("env").is_none());
     }
 
