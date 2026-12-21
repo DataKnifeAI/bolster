@@ -10,8 +10,11 @@ use serde_json::{json, Value};
 pub const HERMES_FALLBACK_TAG: &str = "v1.0.4";
 pub const DEFAULT_HERMES_IMAGE: &str = "docker.io/nousresearch/hermes-agent";
 const DEFAULT_TAGS_URL: &str =
-    "https://hub.docker.com/v2/repositories/nousresearch/hermes-agent/tags?page_size=100&ordering=-last_updated";
+    "https://hub.docker.com/v2/repositories/nousresearch/hermes-agent/tags";
 const CACHE_TTL: Duration = Duration::from_secs(600);
+/// Hub also ships calendar tags (`v2026.9.24`) that parse as semver with a
+/// year-sized major. Ignore those so `latest` stays `v1.x`.
+const RELEASE_MAJOR_MAX: u32 = 99;
 
 static CACHE: Mutex<Option<(Instant, String, Vec<String>)>> = Mutex::new(None);
 
@@ -37,10 +40,21 @@ pub fn parse_release_tag(s: &str) -> Option<(u32, u32, u32)> {
     let major: u32 = parts.next()?.parse().ok()?;
     let minor: u32 = parts.next()?.parse().ok()?;
     let patch: u32 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() {
+    if parts.next().is_some() || major > RELEASE_MAJOR_MAX {
         return None;
     }
     Some((major, minor, patch))
+}
+
+fn hub_list_urls(url: &str) -> Vec<String> {
+    if !url.contains("://hub.docker.com/") {
+        return vec![url.to_string()];
+    }
+    let base = url.split('?').next().unwrap_or(url);
+    vec![
+        format!("{base}?page_size=100&name=v1."),
+        format!("{base}?page_size=100&name=v0."),
+    ]
 }
 
 pub fn is_release_tag(s: &str) -> bool {
@@ -138,13 +152,8 @@ pub fn clear_hermes_cache() {
     }
 }
 
-pub async fn fetch_hermes_tags(url: &str) -> anyhow::Result<(String, Vec<String>)> {
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(4))
-        .user_agent("bolster-operator/hermes-tags")
-        .build()?;
-    let page: HubPage = http
-        .get(url)
+async fn fetch_hub_page(http: &reqwest::Client, url: &str) -> anyhow::Result<HubPage> {
+    http.get(url)
         .send()
         .await
         .context("hub tags")?
@@ -152,13 +161,20 @@ pub async fn fetch_hermes_tags(url: &str) -> anyhow::Result<(String, Vec<String>
         .context("hub tags status")?
         .json()
         .await
-        .context("hub tags json")?;
-    let mut tags: Vec<String> = page
-        .results
-        .into_iter()
-        .map(|t| t.name)
-        .filter(|n| is_release_tag(n))
-        .collect();
+        .context("hub tags json")
+}
+
+pub async fn fetch_hermes_tags(url: &str) -> anyhow::Result<(String, Vec<String>)> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .user_agent("bolster-operator/hermes-tags")
+        .build()?;
+    let mut names = Vec::new();
+    for u in hub_list_urls(url) {
+        let page = fetch_hub_page(&http, &u).await?;
+        names.extend(page.results.into_iter().map(|t| t.name));
+    }
+    let mut tags: Vec<String> = names.into_iter().filter(|n| is_release_tag(n)).collect();
     tags.sort_by_key(|a| std::cmp::Reverse(parse_release_tag(a)));
     tags.dedup();
     let latest = pick_latest_tag(&tags).ok_or_else(|| anyhow::anyhow!("no Hermes release tags"))?;
@@ -203,12 +219,28 @@ mod tests {
         assert!(parse_release_tag("main").is_none());
         assert!(parse_release_tag("v1.0.8-desktop").is_none());
         assert!(parse_release_tag("canary.20261221T065238Z-v1.0.8").is_none());
+        assert!(parse_release_tag("v2026.9.24").is_none());
         assert!(hermes_channel_ok("latest"));
         assert!(hermes_channel_ok("v1.0.8"));
         assert!(!hermes_channel_ok("main"));
+        assert!(!hermes_channel_ok("v2026.9.24"));
         assert_eq!(
-            pick_latest_tag(&["v1.0.4".into(), "v1.0.8".into(), "v1.0.7".into()]).as_deref(),
+            pick_latest_tag(&[
+                "v2026.9.24".into(),
+                "v1.0.4".into(),
+                "v1.0.8".into(),
+                "v1.0.7".into()
+            ])
+            .as_deref(),
             Some("v1.0.8")
+        );
+        let hub_urls = hub_list_urls(DEFAULT_TAGS_URL);
+        assert_eq!(hub_urls.len(), 2);
+        assert!(hub_urls[0].contains("name=v1."));
+        assert!(hub_urls[1].contains("name=v0."));
+        assert_eq!(
+            hub_list_urls("http://127.0.0.1:9/tags"),
+            vec!["http://127.0.0.1:9/tags".to_string()]
         );
         assert_eq!(
             hermes_image_ref("docker.io/nousresearch/hermes-agent:v1.0.4", "v1.0.8"),
@@ -277,6 +309,7 @@ mod tests {
                 "results": [
                     {"name": "latest"},
                     {"name": "main"},
+                    {"name": "v2026.9.24"},
                     {"name": "v1.0.8-desktop"},
                     {"name": "canary.20261221T065238Z-v1.0.8"},
                     {"name": "v1.0.7"},
