@@ -523,8 +523,8 @@ function yamlFor(s) {
 function blankSpace(extra) {
   return Object.assign({
     phase: "running", owner: "", pvc: "empty", last: "now",
-    replicas: 1, cpu: "1", mem: "2Gi", image: "v1.0.4", created: "—",
-    size: "small", diskCap: "10Gi",
+    replicas: 1, cpu: "2", mem: "4Gi", image: "v1.0.4", created: "—",
+    size: "small", diskCap: "20Gi",
     procs: [],
     llm: { id: "", model: "", status: "disconnected", catalog: [], source: "", loading: false },
     cfg: defaultCfg(), yaml: "",
@@ -541,7 +541,7 @@ const WORKER_CLASSES = [
 function blankWorker(extra) {
   return Object.assign({
     name: "", title: "", klass: "tang", job: "board",
-    phase: "stopped", replicas: 1, size: "small", cpu: "1", mem: "2Gi", disk: "10Gi",
+    phase: "stopped", replicas: 1, size: "small", cpu: "2", mem: "4Gi", disk: "20Gi",
     image: "nousresearch/hermes-agent:v1.0.4",
     persist: true, board: "",
     project: "", env: "",
@@ -554,22 +554,16 @@ let selectedWorker = "";
 let fleetSetOpen = false;
 const SIZE_ORDER = ["small", "medium", "large"];
 let templates = {
-  small: { cpu: "1", mem: "2Gi", disk: "10Gi" },
-  medium: { cpu: "2", mem: "4Gi", disk: "20Gi" },
-  large: { cpu: "4", mem: "8Gi", disk: "40Gi" },
+  small: { cpu: "2", mem: "4Gi", disk: "20Gi" },
+  medium: { cpu: "4", mem: "8Gi", disk: "40Gi" },
+  large: { cpu: "8", mem: "16Gi", disk: "80Gi" },
 };
-let hardTop = { cpu: "8", mem: "16Gi", disk: "80Gi" };
 let sizeReqs = [];
 function numOf(v) { return parseFloat(String(v).replace(/[^\d.]/g, "")) || 0; }
-function sizeFits(id) {
-  const t = templates[id];
-  if (!t) return false;
-  return numOf(t.cpu) <= numOf(hardTop.cpu) && numOf(t.mem) <= numOf(hardTop.mem) && numOf(t.disk) <= numOf(hardTop.disk);
-}
+function sizeFits(id) { return !!templates[id]; }
 function applySize(obj, size) {
   const t = templates[size];
   if (!t) return false;
-  if (!sizeFits(size)) { toast(size + " over hard top"); return false; }
   obj.size = size;
   obj.cpu = t.cpu;
   obj.mem = t.mem;
@@ -612,7 +606,6 @@ function applyWorkers(data) {
 function applySettings(st) {
   if (!st || typeof st !== "object") return;
   if (st.templates) templates = st.templates;
-  if (st.hardTop) hardTop = st.hardTop;
   if (Array.isArray(st.sizeReqs)) sizeReqs = st.sizeReqs;
 }
 async function loadWorkers() {
@@ -1195,8 +1188,8 @@ function heads() {
   const titles = {
     spaces: ["SPACES", "You set direction. Hermes grows with the work — on infrastructure you own."],
     models: ["MODELS", "Cloud subscription, or one OpenAI-compatible URL (Billet, LiteRT, or any /v1)."],
-    audit: ["AUDIT", "Admin: hard top, size templates, approve increases."],
-    fleet: ["FLEET", "Admin: template or direct CPU/mem/disk under the hard top."],
+    audit: ["AUDIT", "Admin: size templates (the hard limits), approve increases."],
+    fleet: ["FLEET", "Admin: pick a size. Limits come from that template."],
   };
   const [h, p] = titles[tab];
   const busy = tab === "spaces" && createInFlight();
@@ -1567,19 +1560,15 @@ function renderModels() {
   paintOpenai();
 }
 function saveSizes(form) {
-  const nextTop = { cpu: form.cpu.value, mem: form.mem.value, disk: form.disk.value };
   const next = {};
   for (const id of SIZE_ORDER) {
     next[id] = { cpu: form[id + "-cpu"].value, mem: form[id + "-mem"].value, disk: form[id + "-disk"].value };
   }
-  const bad = SIZE_ORDER.find(id => numOf(next[id].cpu) > numOf(nextTop.cpu) || numOf(next[id].mem) > numOf(nextTop.mem) || numOf(next[id].disk) > numOf(nextTop.disk));
-  if (bad) { toast(bad + " over limit"); return; }
-  hardTop = nextTop;
   templates = next;
   apiJson("/api/settings", {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ templates, hardTop, sizeReqs }),
+    body: JSON.stringify({ templates, sizeReqs }),
   }).then(st => { applySettings(st); toast("sizes saved"); }).catch(err => toast(String(err.message || err)));
 }
 function renderAudit() {
@@ -1641,19 +1630,15 @@ function renderAudit() {
       <details class="adv"${auditTplOpen ? " open" : ""}>
         <summary>Template settings</summary>
         <div class="adv-body">
-          <p class="note" style="margin:0">Hard top is Limit. Size templates save on edit.</p>
+          <p class="note" style="margin:0">Each size is the hard limit. Requests start at 1 CPU / 2Gi for every size. Save on edit.</p>
           <form data-sizes class="fields" style="max-width:36rem">
-            <h4 class="sizes-lab" style="margin:4px 0 0">Limit</h4>
-            <div class="field"><label>CPU</label><input name="cpu" value="${hardTop.cpu}"></div>
-            <div class="field"><label>Memory</label><input name="mem" value="${hardTop.mem}"></div>
-            <div class="field"><label>Disk</label><input name="disk" value="${hardTop.disk}"></div>
-            ${SIZE_ORDER.map(id => {
+            ${SIZE_ORDER.map((id, i) => {
               const t = templates[id];
               const cap = id.charAt(0).toUpperCase() + id.slice(1);
-              return `<i class="sizes-rule"></i>
-              <h4 class="sizes-lab" style="margin:0">${cap}</h4>
-              <div class="field"><label>CPU</label><input name="${id}-cpu" value="${t.cpu}"></div>
-              <div class="field"><label>Memory</label><input name="${id}-mem" value="${t.mem}"></div>
+              return `${i ? `<i class="sizes-rule"></i>` : ""}
+              <h4 class="sizes-lab" style="margin:${i ? "0" : "4px 0 0"}">${cap}</h4>
+              <div class="field"><label>CPU limit</label><input name="${id}-cpu" value="${t.cpu}"></div>
+              <div class="field"><label>Memory limit</label><input name="${id}-mem" value="${t.mem}"></div>
               <div class="field"><label>Disk</label><input name="${id}-disk" value="${t.disk}"></div>`;
             }).join("")}
           </form>
@@ -1674,11 +1659,8 @@ function workerForm(w, isNew) {
       </div>
       <div class="field"><label>Replicas</label><input name="replicas" type="number" min="0" max="8" value="${w.replicas}"></div>
       <div class="field"><label>Template</label>
-        <select name="size">${SIZE_ORDER.map(id => `<option ${w.size===id?"selected":""} ${sizeFits(id)?"":"disabled"}>${id}</option>`).join("")}</select>
+        <select name="size">${SIZE_ORDER.map(id => `<option ${w.size===id?"selected":""}>${id}</option>`).join("")}</select>
       </div>
-      <div class="field"><label>CPU</label><input name="cpu" value="${w.cpu}"></div>
-      <div class="field"><label>Memory</label><input name="mem" value="${w.mem}"></div>
-      <div class="field"><label>Disk</label><input name="disk" value="${w.disk}"></div>
       <div class="field"><label>Image</label><input name="image" value="${w.image}"></div>
       <div class="field"><label>Model</label><input name="model" value="${w.model || ""}"></div>
       <div class="field"><label>Concurrency</label><input name="concurrency" type="number" min="1" max="16" value="${w.concurrency || 1}"></div>
@@ -1700,16 +1682,7 @@ function readWorkerForm(form, w) {
   w.job = d.get("job") || w.job;
   w.replicas = Number(d.get("replicas") || w.replicas);
   w.size = d.get("size") || w.size;
-  const cpu = d.get("cpu") || w.cpu;
-  const mem = d.get("mem") || w.mem;
-  const disk = d.get("disk") || w.disk;
-  if (numOf(cpu) > numOf(hardTop.cpu) || numOf(mem) > numOf(hardTop.mem) || numOf(disk) > numOf(hardTop.disk)) {
-    toast("over hard top " + hardTop.cpu + " / " + hardTop.mem + " / " + hardTop.disk);
-    return false;
-  }
-  w.cpu = cpu;
-  w.mem = mem;
-  w.disk = disk;
+  if (!applySize(w, w.size)) { toast("unknown size"); return false; }
   w.image = d.get("image") || w.image;
   w.persist = d.get("persist") === "on";
   w.board = d.get("board") || w.board;
@@ -1873,7 +1846,7 @@ document.body.addEventListener("click", (e) => {
     closeOauth();
     if (!s || !to) return;
     if (pendingReq("space", s.name)) { toast("already pending"); return; }
-    if (!sizeFits(to)) { toast(to + " over hard top"); return; }
+    if (SIZE_ORDER.indexOf(to) < 0) { toast("unknown size"); return; }
     if (SIZE_ORDER.indexOf(to) <= SIZE_ORDER.indexOf(s.size)) { toast("increases only"); return; }
     apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/size-request", {
       method: "POST",

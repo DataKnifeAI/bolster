@@ -28,7 +28,7 @@ pub fn space_config_name(name: &str) -> String {
     format!("{name}-config")
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SizeTpl {
     pub cpu: String,
     pub mem: String,
@@ -49,8 +49,6 @@ pub struct SizeReq {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     pub templates: BTreeMap<String, SizeTpl>,
-    #[serde(rename = "hardTop")]
-    pub hard_top: SizeTpl,
     #[serde(rename = "sizeReqs")]
     pub size_reqs: Vec<SizeReq>,
 }
@@ -60,12 +58,45 @@ pub fn default_settings() -> Settings {
     templates.insert(
         "small".into(),
         SizeTpl {
+            cpu: "2".into(),
+            mem: "4Gi".into(),
+            disk: "20Gi".into(),
+        },
+    );
+    templates.insert(
+        "medium".into(),
+        SizeTpl {
+            cpu: "4".into(),
+            mem: "8Gi".into(),
+            disk: "40Gi".into(),
+        },
+    );
+    templates.insert(
+        "large".into(),
+        SizeTpl {
+            cpu: "8".into(),
+            mem: "16Gi".into(),
+            disk: "80Gi".into(),
+        },
+    );
+    Settings {
+        templates,
+        size_reqs: Vec::new(),
+    }
+}
+
+/// Old shipped defaults (1/2Gi/10Gi small, Limit row). Keep custom templates.
+pub fn migrate_shipped_templates(settings: &mut Settings) {
+    let mut old = BTreeMap::new();
+    old.insert(
+        "small".into(),
+        SizeTpl {
             cpu: "1".into(),
             mem: "2Gi".into(),
             disk: "10Gi".into(),
         },
     );
-    templates.insert(
+    old.insert(
         "medium".into(),
         SizeTpl {
             cpu: "2".into(),
@@ -73,7 +104,7 @@ pub fn default_settings() -> Settings {
             disk: "20Gi".into(),
         },
     );
-    templates.insert(
+    old.insert(
         "large".into(),
         SizeTpl {
             cpu: "4".into(),
@@ -81,14 +112,8 @@ pub fn default_settings() -> Settings {
             disk: "40Gi".into(),
         },
     );
-    Settings {
-        templates,
-        hard_top: SizeTpl {
-            cpu: "8".into(),
-            mem: "16Gi".into(),
-            disk: "80Gi".into(),
-        },
-        size_reqs: Vec::new(),
+    if settings.templates == old {
+        settings.templates = default_settings().templates;
     }
 }
 
@@ -129,12 +154,17 @@ pub fn is_hermes_gateway_sts(sts: &StatefulSet) -> bool {
 }
 
 pub fn container_resources(sts: &StatefulSet) -> (String, String, String) {
-    let c = sts
+    let containers = sts
         .spec
         .as_ref()
         .and_then(|s| s.template.spec.as_ref())
-        .and_then(|p| p.containers.first());
-    let Some(c) = c else {
+        .map(|p| p.containers.as_slice())
+        .unwrap_or(&[]);
+    let Some(c) = containers
+        .iter()
+        .find(|c| c.name == "hermes")
+        .or_else(|| containers.first())
+    else {
         return ("1".into(), "2Gi".into(), "hermes".into());
     };
     let res = c.resources.as_ref();
@@ -178,12 +208,19 @@ pub fn pvc_name(sts_name: &str) -> String {
     format!("data-{sts_name}-0")
 }
 
+pub fn is_sts_data_pvc(sts_name: &str, pvc: &str) -> bool {
+    let prefix = format!("data-{sts_name}-");
+    pvc.strip_prefix(&prefix)
+        .and_then(|rest| rest.parse::<u32>().ok())
+        .is_some()
+}
+
 pub fn size_from_limits(cpu: &str, mem: &str) -> &'static str {
     let cpu_m = cpu_millis(cpu);
     let mem_mi = mem_mi(mem);
-    if cpu_m >= 3500 || mem_mi >= 7 * 1024 {
+    if cpu_m >= 7000 || mem_mi >= 15 * 1024 {
         "large"
-    } else if cpu_m >= 1500 || mem_mi >= 3 * 1024 {
+    } else if cpu_m >= 3500 || mem_mi >= 7 * 1024 {
         "medium"
     } else {
         "small"
@@ -228,12 +265,7 @@ pub fn mem_mi(q: &str) -> u64 {
 }
 
 pub fn size_fits(settings: &Settings, id: &str) -> bool {
-    let Some(t) = settings.templates.get(id) else {
-        return false;
-    };
-    cpu_millis(&t.cpu) <= cpu_millis(&settings.hard_top.cpu)
-        && mem_mi(&t.mem) <= mem_mi(&settings.hard_top.mem)
-        && mem_mi(&t.disk) <= mem_mi(&settings.hard_top.disk)
+    settings.templates.contains_key(id)
 }
 
 pub fn next_worker_name(existing: &[String]) -> String {
@@ -714,12 +746,12 @@ pub fn set_openai_compat(
     Ok(out)
 }
 
-pub fn requests_for(size: &str) -> (&'static str, &'static str) {
-    match size {
-        "large" => ("500m", "2Gi"),
-        "medium" => ("250m", "1Gi"),
-        _ => ("250m", "512Mi"),
-    }
+pub fn requests_for(_size: &str) -> (&'static str, &'static str) {
+    ("1", "2Gi")
+}
+
+pub fn disk_expands(current: &str, want: &str) -> bool {
+    mem_mi(want) > mem_mi(current)
 }
 
 #[cfg(test)]
@@ -734,9 +766,50 @@ mod tests {
     #[test]
     fn size_classes_match_templates() {
         assert_eq!(size_from_limits("1", "2Gi"), "small");
-        assert_eq!(size_from_limits("2", "4Gi"), "medium");
-        assert_eq!(size_from_limits("4", "8Gi"), "large");
-        assert_eq!(size_from_limits("2000m", "4Gi"), "medium");
+        assert_eq!(size_from_limits("2", "4Gi"), "small");
+        assert_eq!(size_from_limits("4", "8Gi"), "medium");
+        assert_eq!(size_from_limits("8", "16Gi"), "large");
+        assert_eq!(size_from_limits("2000m", "4Gi"), "small");
+        let s = default_settings();
+        assert!(size_fits(&s, "small"));
+        assert!(size_fits(&s, "large"));
+        assert!(!size_fits(&s, "xlarge"));
+        assert_eq!(requests_for("small"), ("1", "2Gi"));
+        assert_eq!(requests_for("large"), ("1", "2Gi"));
+        assert!(disk_expands("10Gi", "20Gi"));
+        assert!(!disk_expands("40Gi", "20Gi"));
+        assert!(!disk_expands("20Gi", "20Gi"));
+        let mut old = s.clone();
+        old.templates.insert(
+            "small".into(),
+            SizeTpl {
+                cpu: "1".into(),
+                mem: "2Gi".into(),
+                disk: "10Gi".into(),
+            },
+        );
+        old.templates.insert(
+            "medium".into(),
+            SizeTpl {
+                cpu: "2".into(),
+                mem: "4Gi".into(),
+                disk: "20Gi".into(),
+            },
+        );
+        old.templates.insert(
+            "large".into(),
+            SizeTpl {
+                cpu: "4".into(),
+                mem: "8Gi".into(),
+                disk: "40Gi".into(),
+            },
+        );
+        migrate_shipped_templates(&mut old);
+        assert_eq!(old.templates.get("small").unwrap().cpu, "2");
+        let mut custom = default_settings();
+        custom.templates.get_mut("small").unwrap().cpu = "3".into();
+        migrate_shipped_templates(&mut custom);
+        assert_eq!(custom.templates.get("small").unwrap().cpu, "3");
     }
 
     #[test]
@@ -754,6 +827,11 @@ mod tests {
         assert_eq!(SLICE0_NAME, "gateway");
         assert_eq!(pvc_name("gateway"), "data-gateway-0");
         assert_eq!(pvc_name("a1b2c"), "data-a1b2c-0");
+        assert!(is_sts_data_pvc("fleet-1", "data-fleet-1-0"));
+        assert!(is_sts_data_pvc("fleet-1", "data-fleet-1-7"));
+        assert!(!is_sts_data_pvc("fleet-1", "data-fleet-1"));
+        assert!(!is_sts_data_pvc("fleet-1", "data-fleet-10-0"));
+        assert!(!is_sts_data_pvc("fleet-1", "data-other-0"));
         assert_eq!(next_worker_name(&[]), "worker-1");
         assert_eq!(next_worker_name(&["worker-1".into()]), "worker-2");
         assert_eq!(sts_name_from_pod("a1b2c-0"), "a1b2c");

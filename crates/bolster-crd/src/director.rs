@@ -126,7 +126,7 @@ mod tests {
         assert!(HTML.contains("No spaces yet"));
         assert!(!HTML.contains("No rows"));
         assert!(HTML.contains("data-sizes class=\"fields\""));
-        assert!(HTML.contains("Hard top is Limit"));
+        assert!(HTML.contains("Each size is the hard limit"));
         assert!(HTML.contains("sizes-rule"));
         assert!(HTML.contains("<summary>Template settings</summary>"));
         assert!(HTML.contains("SPACE_STEPS"));

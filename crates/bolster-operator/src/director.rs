@@ -32,14 +32,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::spaces::{
-    allowed_connect_addr, container_resources, default_settings, image_tag, is_hermes_gateway_sts,
-    is_worker_sts, llm_id, next_worker_name, openai_endpoint, openai_models_url, parse_model,
-    parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for, set_model_default,
-    set_openai_compat, set_subscription, size_fits, size_from_limits, space_config_name,
-    sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION,
-    CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
-    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
-    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
+    allowed_connect_addr, container_resources, default_settings, disk_expands, image_tag,
+    is_hermes_gateway_sts, is_sts_data_pvc, is_worker_sts, llm_id, migrate_shipped_templates,
+    next_worker_name, openai_endpoint, openai_models_url, parse_model, parse_openai_api_key,
+    parse_openai_base_url, pvc_name, requests_for, set_model_default, set_openai_compat,
+    set_subscription, size_fits, size_from_limits, space_config_name, sts_name_from_pod,
+    yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION, CLASS_ANNOTATION,
+    DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION, OWNER_ANNOTATION,
+    PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME,
+    SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -502,7 +503,6 @@ fn status_for(err: &anyhow::Error) -> StatusCode {
         StatusCode::CONFLICT
     } else if m.contains("invalid")
         || m.contains("unknown size")
-        || m.contains("over hard top")
         || m.contains("must be")
         || m.contains("required")
         || m.contains("kind mismatch")
@@ -968,7 +968,7 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let cm_name = space_config_name(&name);
     let settings = load_settings(app).await?;
     let size = DEFAULT_SPACE_SIZE;
-    anyhow::ensure!(size_fits(&settings, size), "{size} over hard top");
+    anyhow::ensure!(size_fits(&settings, size), "unknown size {size}");
     let tpl = settings
         .templates
         .get(size)
@@ -1047,6 +1047,15 @@ fn stamp_size(v: &mut Value, size: &str, tpl: &SizeTpl, cname: &str) {
         "limits": { "cpu": tpl.cpu, "memory": tpl.mem },
         "requests": { "cpu": req_cpu, "memory": req_mem }
     });
+    if let Some(arr) = v["spec"]["volumeClaimTemplates"].as_array_mut() {
+        for claim in arr {
+            let data = claim["metadata"]["name"].as_str() == Some("data")
+                || claim["name"].as_str() == Some("data");
+            if data {
+                claim["spec"]["resources"]["requests"]["storage"] = json!(tpl.disk);
+            }
+        }
+    }
 }
 
 fn clone_sts(
@@ -2291,7 +2300,7 @@ async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<Worke
         body.size.as_str()
     };
     let settings = load_settings(app).await?;
-    anyhow::ensure!(size_fits(&settings, size), "{size} over hard top");
+    anyhow::ensure!(size_fits(&settings, size), "unknown size {size}");
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let gateway = sts_api.get(SLICE0_NAME).await?;
@@ -2788,7 +2797,7 @@ async fn set_size(
         .get(size)
         .ok_or_else(|| anyhow::anyhow!("unknown size {size}"))?
         .clone();
-    anyhow::ensure!(size_fits(&settings, size), "{size} over hard top");
+    anyhow::ensure!(size_fits(&settings, size), "unknown size {size}");
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
     let item = sts_api.get(name).await?;
@@ -2818,7 +2827,47 @@ async fn set_size(
             })),
         )
         .await?;
+    expand_pvc(app, name, &tpl.disk).await?;
     load_spaces(app).await
+}
+
+async fn expand_pvc(app: &App, sts_name: &str, disk: &str) -> anyhow::Result<()> {
+    let client = kube(app).await?;
+    let pvc_api: Api<PersistentVolumeClaim> = Api::namespaced(client, &app.namespace);
+    let list = match pvc_api.list(&ListParams::default()).await {
+        Ok(l) => l,
+        Err(err) if is_not_found(&err) => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+    for pvc in list.items {
+        let Some(name) = pvc.metadata.name.clone() else {
+            continue;
+        };
+        if !is_sts_data_pvc(sts_name, &name) {
+            continue;
+        }
+        let current = pvc
+            .spec
+            .as_ref()
+            .and_then(|s| s.resources.as_ref())
+            .and_then(|r| r.requests.as_ref())
+            .and_then(|m| m.get("storage"))
+            .map(|q| q.0.as_str())
+            .unwrap_or("");
+        if !disk_expands(current, disk) {
+            continue;
+        }
+        pvc_api
+            .patch(
+                &name,
+                &PatchParams::default(),
+                &Patch::Strategic(json!({
+                    "spec": { "resources": { "requests": { "storage": disk } } }
+                })),
+            )
+            .await?;
+    }
+    Ok(())
 }
 
 async fn add_size_request(app: &App, name: &str, to: &str) -> anyhow::Result<Settings> {
@@ -2829,7 +2878,7 @@ async fn add_size_request(app: &App, name: &str, to: &str) -> anyhow::Result<Set
         .ok_or_else(|| anyhow::anyhow!("{name} not found"))?;
     let from = space.size.clone();
     patch_settings(app, |settings| {
-        anyhow::ensure!(size_fits(settings, to), "{to} over hard top");
+        anyhow::ensure!(size_fits(settings, to), "unknown size {to}");
         let order = ["small", "medium", "large"];
         let from_i = order.iter().position(|s| *s == from).unwrap_or(0);
         let to_i = order
@@ -2910,11 +2959,12 @@ async fn load_settings_versioned(app: &App) -> anyhow::Result<(Settings, Option<
                 .and_then(|d| d.get("state"))
                 .cloned()
                 .unwrap_or_default();
-            let settings = if raw.is_empty() {
+            let mut settings = if raw.is_empty() {
                 default_settings()
             } else {
                 serde_json::from_str(&raw)?
             };
+            migrate_shipped_templates(&mut settings);
             Ok((settings, rv))
         }
         Err(err) if is_not_found(&err) => Ok((default_settings(), None)),
@@ -3412,7 +3462,11 @@ mod tests {
                             "persistentVolumeClaim": { "claimName": "data" }
                         }]
                     }
-                }
+                },
+                "volumeClaimTemplates": [{
+                    "metadata": { "name": "data" },
+                    "spec": { "resources": { "requests": { "storage": "10Gi" } } }
+                }]
             }
         }))
         .unwrap();
@@ -3434,11 +3488,23 @@ mod tests {
         assert_eq!(v["metadata"]["annotations"][SIZE_ANNOTATION], "small");
         assert_eq!(
             v["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["cpu"],
-            "1"
+            "2"
         );
         assert_eq!(
             v["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["memory"],
+            "4Gi"
+        );
+        assert_eq!(
+            v["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"],
+            "1"
+        );
+        assert_eq!(
+            v["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["memory"],
             "2Gi"
+        );
+        assert_eq!(
+            v["spec"]["volumeClaimTemplates"][0]["spec"]["resources"]["requests"]["storage"],
+            "20Gi"
         );
         assert_eq!(
             v["spec"]["template"]["spec"]["containers"][1]["name"],
