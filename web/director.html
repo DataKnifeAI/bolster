@@ -633,6 +633,7 @@ async function loadSpaces() {
   }
   try { applySettings(await apiJson("/api/settings")); } catch (_) {}
   await loadWorkers();
+  armSpacesPoll();
 }
 let selected = "";
 let openaiForm = { space: "", url: "", key: "", mid: "", catalog: [], probe: "" };
@@ -647,6 +648,24 @@ function spaceCreating() {
   return spaces.some(s => s.kind !== "template" && s.phase === "provisioning");
 }
 function createInFlight() { return createBusy || spaceCreating(); }
+let spacesPollTimer = 0;
+let spacesPollBusy = false;
+function spacesPollMs() {
+  const busy = spaceCreating() || workers.some(w => w.phase === "provisioning");
+  return busy ? 2000 : 8000;
+}
+function armSpacesPoll() {
+  const ms = spacesPollMs();
+  if (armSpacesPoll._ms === ms && spacesPollTimer) return;
+  armSpacesPoll._ms = ms;
+  clearInterval(spacesPollTimer);
+  spacesPollTimer = setInterval(() => {
+    if (spacesPollBusy || createBusy) return;
+    spacesPollBusy = true;
+    loadSpaces().then(() => render()).finally(() => { spacesPollBusy = false; });
+  }, ms);
+}
+
 const me = "lee";
 let themePref = localStorage.getItem("director-theme-pref") || "auto";
 function $(id) { return document.getElementById(id); }
@@ -678,8 +697,17 @@ const ic = {
 };
 function displayName(s) {
   if (!s) return "";
-  if (s.phase === "provisioning") return "Creating…";
   return s.hash || s.name;
+}
+function provisionStepLabel(obj, steps) {
+  const list = steps || SPACE_STEPS;
+  const n = createStep(obj, list);
+  return list[Math.min(n, list.length - 1)] || "Creating";
+}
+function inspectTitle(s) {
+  if (!s) return "";
+  if (s.phase === "provisioning") return s.name || displayName(s);
+  return displayName(s);
 }
 function tlsCell(s) {
   const t = s.tls || {};
@@ -918,6 +946,13 @@ async function waitUntil(kind, name) {
     render();
     await new Promise(r => setTimeout(r, 1500));
     await (isWorker ? loadWorkers() : loadSpaces());
+  }
+  await (isWorker ? loadWorkers() : loadSpaces());
+  const last = isWorker ? workers.find(x => x.name === name) : spaces.find(x => x.name === name);
+  if (last && last.phase === "running") {
+    toast(isWorker ? "worker running" : ("space ready · " + (last.hash || last.name)));
+    render();
+    return;
   }
   toast("still creating");
   render();
@@ -1418,7 +1453,7 @@ function inspect(s, admin) {
   const pending = pendingReq("space", s.name);
   return `
     <div class="inspect-h">
-      <h2>${displayName(s)}</h2>
+      <h2>${esc(inspectTitle(s))}</h2>
     </div>
     <div class="actions">
       <div class="pack">
@@ -1449,7 +1484,7 @@ function renderSpaces() {
           <button type="button" class="row" aria-selected="${s && x.name === s.name}" data-pick="${x.name}">
             <div>
               <div class="n">${phaseDot(x.phase)}${displayName(x)}</div>
-              <div class="m">${x.phase === "provisioning" ? "creating" : x.phase}</div>
+              <div class="m">${x.phase === "provisioning" ? esc(provisionStepLabel(x, SPACE_STEPS)) : x.phase}</div>
             </div>
           </button>`).join("") || '<div class="empty">No space yet. Create one.</div>'}
       </div>
@@ -2016,7 +2051,7 @@ setTheme(themePref, false);
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   if (themePref === "auto") setTheme("auto", false);
 });
-loadSpaces().then(() => render());
+loadSpaces().then(() => { render(); armSpacesPoll(); });
 </script>
 </body>
 </html>

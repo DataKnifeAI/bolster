@@ -3255,7 +3255,9 @@ mod tests {
         assert!(HTML.contains("createBusy"));
         assert!(HTML.contains("Creating space"));
         assert!(HTML.contains("pluspin"));
-        assert!(HTML.contains("Creating…"));
+        assert!(HTML.contains("armSpacesPoll"));
+        assert!(HTML.contains("provisionStepLabel"));
+        assert!(HTML.contains("inspectTitle"));
         assert!(HTML.contains("p.killable"));
         assert!(HTML.contains("function tlsCell("));
         assert!(HTML.contains("/models"));
