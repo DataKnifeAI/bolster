@@ -3340,6 +3340,10 @@ mod tests {
         assert!(HTML.contains("SPACE_STEPS"));
         assert!(HTML.contains("isWorker ? loadWorkers() : loadSpaces()"));
         assert!(!HTML.contains("Request space"));
+        assert!(HTML.contains("function patchLive"));
+        assert!(HTML.contains("spark(values, 100)"));
+        assert!(HTML.contains("function heads(force)"));
+        assert!(!HTML.contains("aria-label=\"Hermes Desktop\""));
     }
 
     #[test]

@@ -136,5 +136,9 @@ mod tests {
         assert!(HTML.contains("data-openai-url"));
         assert!(HTML.contains("/models/probe"));
         assert!(!HTML.contains("Request space"));
+        assert!(HTML.contains("function patchLive"));
+        assert!(HTML.contains("spark(values, 100)"));
+        assert!(HTML.contains("function heads(force)"));
+        assert!(!HTML.contains("aria-label=\"Hermes Desktop\""));
     }
 }
