@@ -41,7 +41,7 @@ use crate::spaces::{
     SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION,
     WORKER_LABEL,
 };
-use crate::stats::{DEFAULT_STATS_IMAGE, STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
+use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
 const HTML: &str = include_str!("../../../web/director.html");
 const FIELD_MANAGER: &str = "bolster-operator";
@@ -1098,7 +1098,7 @@ fn sts_has_data_volume(item: &StatefulSet) -> bool {
 }
 
 fn inject_stats_sidecar(sts: &mut Value, image: &str) {
-    if !json_has_data_volume(sts) {
+    if image.is_empty() || !json_has_data_volume(sts) {
         return;
     }
     let spec = &mut sts["spec"]["template"]["spec"];
@@ -1106,13 +1106,14 @@ fn inject_stats_sidecar(sts: &mut Value, image: &str) {
         let Some(arr) = spec["containers"].as_array_mut() else {
             return;
         };
-        if arr
-            .iter()
-            .any(|c| c["name"].as_str() == Some(STATS_CONTAINER))
+        if let Some(c) = arr
+            .iter_mut()
+            .find(|c| c["name"].as_str() == Some(STATS_CONTAINER))
         {
-            return;
+            c["image"] = json!(image);
+        } else {
+            arr.push(stats_container(image));
         }
-        arr.push(stats_container(image));
     }
     let secrets = spec
         .as_object_mut()
@@ -1896,35 +1897,92 @@ fn json_u64(v: Option<&Value>) -> u64 {
         .unwrap_or(0)
 }
 
-async fn stats_image(app: &App) -> String {
-    if let Ok(img) = std::env::var("BOLSTER_STATS_IMAGE") {
-        if !img.is_empty() {
-            return img;
+fn usable_stats_image(img: &str) -> bool {
+    if img.is_empty() {
+        return false;
+    }
+    let name = img.rsplit('/').next().unwrap_or(img);
+    matches!(name.rsplit_once(':'), Some((_, tag)) if !tag.is_empty() && tag != "latest")
+}
+
+fn pick_usable_image<I>(imgs: I) -> Option<String>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut seen: Option<String> = None;
+    for img in imgs {
+        if !usable_stats_image(&img) {
+            continue;
+        }
+        match &seen {
+            None => seen = Some(img),
+            Some(prev) if prev == &img => {}
+            Some(_) => return None,
         }
     }
-    if let (Some(client), Ok(pod_name)) = (&app.client, std::env::var("HOSTNAME")) {
+    seen
+}
+
+fn operator_pod_image(pods: &[Pod]) -> Option<String> {
+    pick_usable_image(pods.iter().map(|p| {
+        p.spec
+            .as_ref()
+            .and_then(|spec| spec.containers.iter().find(|c| c.name == "operator"))
+            .and_then(|c| c.image.clone())
+            .unwrap_or_default()
+    }))
+}
+
+fn sts_stats_image(item: &StatefulSet) -> Option<String> {
+    pick_usable_image(
+        item.spec
+            .as_ref()
+            .and_then(|s| s.template.spec.as_ref())
+            .and_then(|p| p.containers.iter().find(|c| c.name == STATS_CONTAINER))
+            .and_then(|c| c.image.clone()),
+    )
+}
+
+async fn stats_image(app: &App) -> String {
+    if let Ok(img) = std::env::var("BOLSTER_STATS_IMAGE") {
+        if usable_stats_image(&img) {
+            return img;
+        }
+        if !img.is_empty() {
+            tracing::warn!(image = %img, "BOLSTER_STATS_IMAGE ignored (not a digest tag)");
+        }
+    }
+    let Some(client) = &app.client else {
+        return String::new();
+    };
+    let pods: Api<Pod> = Api::namespaced(client.clone(), &app.namespace);
+    if let Ok(pod_name) = std::env::var("HOSTNAME") {
         if dns_label(&pod_name) {
-            let pods: Api<Pod> = Api::namespaced(client.clone(), &app.namespace);
             if let Ok(p) = pods.get(&pod_name).await {
-                if let Some(img) = p.spec.and_then(|s| {
-                    s.containers
-                        .into_iter()
-                        .find(|c| c.name == "operator")
-                        .and_then(|c| c.image)
-                }) {
+                if let Some(img) = operator_pod_image(std::slice::from_ref(&p)) {
                     return img;
                 }
             }
         }
     }
-    DEFAULT_STATS_IMAGE.into()
+    let lp = ListParams::default().labels("app.kubernetes.io/name=bolster-operator");
+    match pods.list(&lp).await {
+        Ok(list) => {
+            if let Some(img) = operator_pod_image(&list.items) {
+                return img;
+            }
+        }
+        Err(err) => {
+            tracing::error!(error = %err, "list operator pods for stats image failed");
+        }
+    }
+    String::new()
 }
 
 async fn ensure_space_stats(app: &App) {
     let Some(client) = &app.client else {
         return;
     };
-    let image = stats_image(app).await;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let svc_api: Api<Service> = Api::namespaced(client.clone(), &app.namespace);
     let list = match sts_api.list(&ListParams::default()).await {
@@ -1934,6 +1992,7 @@ async fn ensure_space_stats(app: &App) {
             return;
         }
     };
+    let discovered = stats_image(app).await;
     let pp = PatchParams::default();
     for item in list {
         if !is_hermes_gateway_sts(&item) && !is_worker_sts(&item) {
@@ -1946,16 +2005,28 @@ async fn ensure_space_stats(app: &App) {
             continue;
         }
         let tpl = item.spec.as_ref().and_then(|s| s.template.spec.as_ref());
-        let has_stats = tpl
-            .map(|p| p.containers.iter().any(|c| c.name == STATS_CONTAINER))
-            .unwrap_or(false);
+        let stats_now = tpl.and_then(|p| {
+            p.containers
+                .iter()
+                .find(|c| c.name == STATS_CONTAINER)
+                .and_then(|c| c.image.clone())
+        });
+        let image = if usable_stats_image(&discovered) {
+            discovered.clone()
+        } else {
+            sts_stats_image(&item).unwrap_or_default()
+        };
         let has_data = sts_has_data_volume(&item);
-        if !has_stats && has_data {
+        if has_data && usable_stats_image(&image) && stats_now.as_deref() != Some(image.as_str()) {
+            let Ok(mut v) = serde_json::to_value(&item) else {
+                continue;
+            };
+            inject_stats_sidecar(&mut v, &image);
             let patch = json!({
                 "spec": {
                     "template": {
                         "spec": {
-                            "containers": [stats_container(&image)],
+                            "containers": v["spec"]["template"]["spec"]["containers"],
                             "imagePullSecrets": [{ "name": STATS_PULL_SECRET }]
                         }
                     }
@@ -3430,6 +3501,151 @@ mod tests {
             .map(|c| c["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, vec!["hermes", "stats"]);
+    }
+
+    fn pod_with_image(name: &str, image: &str) -> Pod {
+        Pod {
+            spec: Some(k8s_openapi::api::core::v1::PodSpec {
+                containers: vec![k8s_openapi::api::core::v1::Container {
+                    name: name.into(),
+                    image: Some(image.into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn operator_pod_image_skips_latest() {
+        let latest = pod_with_image(
+            "operator",
+            "harbor.dataknife.net/library/bolster-operator:latest",
+        );
+        let digest = pod_with_image(
+            "operator",
+            "harbor.dataknife.net/library/bolster-operator:9f5476e5",
+        );
+        assert_eq!(
+            operator_pod_image(&[latest, digest.clone()]).as_deref(),
+            Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
+        );
+        assert_eq!(
+            operator_pod_image(std::slice::from_ref(&digest)).as_deref(),
+            Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
+        );
+        let only_latest = pod_with_image(
+            "operator",
+            "harbor.dataknife.net/library/bolster-operator:latest",
+        );
+        assert_eq!(operator_pod_image(&[only_latest]), None);
+        let other = pod_with_image(
+            "operator",
+            "harbor.dataknife.net/library/bolster-operator:abc12345",
+        );
+        assert_eq!(operator_pod_image(&[digest, other]), None);
+    }
+
+    #[test]
+    fn operator_pod_image_requires_operator_name() {
+        let p = pod_with_image(
+            "bolster",
+            "harbor.dataknife.net/library/bolster-operator:abc12345",
+        );
+        assert_eq!(operator_pod_image(&[p]), None);
+    }
+
+    fn sts_with_stats_image(image: &str) -> StatefulSet {
+        let mut v = serde_json::to_value(gateway_sts_json(json!([]))).unwrap();
+        v["spec"]["template"]["spec"]["containers"] = json!([
+            { "name": "hermes", "image": "x" },
+            { "name": STATS_CONTAINER, "image": image }
+        ]);
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn sts_stats_image_reuses_digest_not_latest() {
+        let digest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:9f5476e5");
+        let latest = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:latest");
+        assert_eq!(
+            sts_stats_image(&digest).as_deref(),
+            Some("harbor.dataknife.net/library/bolster-operator:9f5476e5")
+        );
+        assert_eq!(sts_stats_image(&latest), None);
+        let other = sts_with_stats_image("harbor.dataknife.net/library/bolster-operator:abc12345");
+        assert_eq!(
+            sts_stats_image(&other).as_deref(),
+            Some("harbor.dataknife.net/library/bolster-operator:abc12345")
+        );
+    }
+
+    #[test]
+    fn usable_stats_image_rejects_latest_and_untagged() {
+        assert!(usable_stats_image(
+            "harbor.dataknife.net/library/bolster-operator:9f5476e5"
+        ));
+        assert!(!usable_stats_image(
+            "harbor.dataknife.net/library/bolster-operator:latest"
+        ));
+        assert!(!usable_stats_image(
+            "harbor.dataknife.net/library/bolster-operator"
+        ));
+        assert!(!usable_stats_image(""));
+    }
+
+    #[test]
+    fn inject_stats_sidecar_skips_empty_image() {
+        let src = gateway_sts_json_with_claims(
+            json!([{
+                "name": "config",
+                "configMap": { "name": GATEWAY_CONFIG_CM }
+            }]),
+            json!([{
+                "metadata": { "name": "data" },
+                "spec": {
+                    "accessModes": ["ReadWriteMany"],
+                    "storageClassName": "nfs-client",
+                    "resources": { "requests": { "storage": "20Gi" } }
+                }
+            }]),
+        );
+        let mut v = serde_json::to_value(&src).unwrap();
+        inject_stats_sidecar(&mut v, "");
+        let names: Vec<_> = v["spec"]["template"]["spec"]["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["hermes"]);
+        inject_stats_sidecar(
+            &mut v,
+            "harbor.dataknife.net/library/bolster-operator:9f5476e5",
+        );
+        let names: Vec<_> = v["spec"]["template"]["spec"]["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["hermes", "stats"]);
+        inject_stats_sidecar(
+            &mut v,
+            "harbor.dataknife.net/library/bolster-operator:abc12345",
+        );
+        let stats: Vec<_> = v["spec"]["template"]["spec"]["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["name"].as_str() == Some("stats"))
+            .collect();
+        assert_eq!(stats.len(), 1);
+        assert_eq!(
+            stats[0]["image"].as_str(),
+            Some("harbor.dataknife.net/library/bolster-operator:abc12345")
+        );
     }
 
     #[test]

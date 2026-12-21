@@ -14,7 +14,6 @@ use serde::Serialize;
 pub const STATS_CONTAINER: &str = "stats";
 pub const STATS_PORT: i32 = 9121;
 pub const STATS_PULL_SECRET: &str = "harbor-registry-secret";
-pub const DEFAULT_STATS_IMAGE: &str = "harbor.dataknife.net/library/bolster-operator:latest";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

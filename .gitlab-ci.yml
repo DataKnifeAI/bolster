@@ -75,6 +75,7 @@ deploy-gateway:
       DEST="${HARBOR_REGISTRY:-harbor.dataknife.net}/${HARBOR_PROJECT}/${OPERATOR_IMAGE:-bolster-operator}:$SHA_TAG"
       echo "Pinning operator image $DEST"
       kubectl --context "$CONTEXT" -n hermes set image deployment/bolster-operator operator="$DEST"
+      kubectl --context "$CONTEXT" -n hermes set env deployment/bolster-operator BOLSTER_STATS_IMAGE="$DEST"
       # Clone-template STS is replicas 0; rollout status would succeed immediately.
       # hermes-deploy cannot get secrets. hermes-gateway-env is out of band.
       if ! kubectl --context "$CONTEXT" -n hermes rollout status deployment/bolster-operator --timeout=300s; then
