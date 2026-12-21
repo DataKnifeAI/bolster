@@ -199,7 +199,7 @@ pub fn allocate_space_name(
     mix: u128,
 ) -> Result<String, SpaceHashError> {
     use sha2::{Digest, Sha256};
-    for n in 0..65_536u32 {
+    for n in 0..(1u32 << 20) {
         let mut hasher = Sha256::new();
         hasher.update(b"bolster-space-alloc");
         hasher.update(cluster.as_bytes());
@@ -467,6 +467,22 @@ mod tests {
         let b = allocate_space_name("nprd-apps", "hermes", "lee", &reserved, 1).unwrap();
         assert_ne!(a, b);
         assert!(is_hash_name(&b));
+        let leftover = AgentRef {
+            cluster: "nprd-apps",
+            namespace: "hermes",
+            name: "space-1",
+        };
+        let leftover_hash = space_hash(leftover);
+        let mut live = std::collections::HashSet::new();
+        live.insert("gateway".into());
+        live.insert("db121".into());
+        live.insert("space-1".into());
+        live.insert(leftover_hash.clone());
+        let c = allocate_space_name("nprd-apps", "hermes", "lee", &live, 1).unwrap();
+        assert!(is_hash_name(&c));
+        assert_ne!(c, leftover_hash);
+        assert_ne!(c, "db121");
+        assert_ne!(c, "space-1");
         let spec = AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net".into()),

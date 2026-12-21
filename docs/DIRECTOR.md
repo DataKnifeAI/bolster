@@ -29,7 +29,8 @@ Input is `cluster/namespace/name` (Slice 0: `nprd-apps/hermes/gateway`).
 publish `https://hermes.dataknife.net`. Director Hermes Web and Copy machine
 URL are the hash host. LAN DNS is UniFi **Host (A)**
 `*.hermes.dataknife.net` (Alias/CNAME rejects `*`). Collision on 5 hex:
-director retries a new 5-hex name.
+`allocate_space_name` probes another n (up to 2^20); `Exhausted` if none
+are free.
 
 **Friday** is the Hermes Desktop Remote label only. Never Authentik name,
 slug, `client_id`, Ingress host, or `metadata.name`.

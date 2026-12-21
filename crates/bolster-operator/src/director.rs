@@ -927,14 +927,18 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let mut taken = HashSet::new();
     for s in &existing {
         taken.insert(s.name.clone());
-        if !s.hash.is_empty() {
+        if s.hash.is_empty() {
+            taken.insert(space_hash(app.agent(&s.name)));
+        } else {
             taken.insert(s.hash.clone());
         }
     }
     let mix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .wrapping_add(taken.len() as u128)
+        .wrapping_add(1);
     let name = allocate_space_name(&app.cluster, &app.namespace, &app.owner, &taken, mix)?;
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
     let gateway_cm = cm_api.get(GATEWAY_CONFIG_CM).await?;
