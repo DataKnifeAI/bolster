@@ -81,6 +81,8 @@ pub enum AuthSpecError {
 pub enum SpaceHashError {
     #[error("space hash {hash} already used by {existing}; pick a different Agent name")]
     Collision { hash: String, existing: String },
+    #[error("could not allocate a free 5-hex space name")]
+    Exhausted,
 }
 
 impl AgentAuthSpec {
@@ -165,13 +167,57 @@ pub const SPACE_HASH_HEX_LEN: usize = 5;
 /// Operator TLS name. Let's Encrypt DNS-01; not `*.dataknife.net`.
 pub const SPACE_INGRESS_WILDCARD: &str = "*.hermes.dataknife.net";
 
-/// `sha256(cluster/namespace/name)` as [`SPACE_HASH_HEX_LEN`] lowercase hex.
-/// Display names are not part of this key.
+/// True when the k8s object name *is* the public 5-hex id.
+pub fn is_hash_name(name: &str) -> bool {
+    name.len() == SPACE_HASH_HEX_LEN
+        && name
+            .as_bytes()
+            .iter()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Public 5-hex id. Extra spaces use the STS name as the hash (allocated from
+/// cluster/namespace/owner/time, not from `space-N`). Slice 0 `gateway` and
+/// leftover numbered names still digest `cluster/namespace/name`.
 pub fn space_hash(agent: AgentRef<'_>) -> String {
+    if is_hash_name(agent.name) {
+        return agent.name.to_string();
+    }
     let digest = space_digest(agent);
     let mut hex = hex_lower(&digest[..3]);
     hex.truncate(SPACE_HASH_HEX_LEN);
     hex
+}
+
+/// Allocate a free 5-hex STS name. `mix` is caller entropy (unix nanos).
+/// Seed is cluster/namespace/owner/mix/n — never the object name.
+pub fn allocate_space_name(
+    cluster: &str,
+    namespace: &str,
+    owner: &str,
+    taken: &std::collections::HashSet<String>,
+    mix: u128,
+) -> Result<String, SpaceHashError> {
+    use sha2::{Digest, Sha256};
+    for n in 0..(1u32 << 20) {
+        let mut hasher = Sha256::new();
+        hasher.update(b"bolster-space-alloc");
+        hasher.update(cluster.as_bytes());
+        hasher.update([0]);
+        hasher.update(namespace.as_bytes());
+        hasher.update([0]);
+        hasher.update(owner.as_bytes());
+        hasher.update([0]);
+        hasher.update(mix.to_le_bytes());
+        hasher.update(n.to_le_bytes());
+        let digest = hasher.finalize();
+        let mut hex = hex_lower(&digest[..3]);
+        hex.truncate(SPACE_HASH_HEX_LEN);
+        if is_hash_name(&hex) && !taken.contains(&hex) {
+            return Ok(hex);
+        }
+    }
+    Err(SpaceHashError::Exhausted)
 }
 
 /// Backend Authentik / k8s slug: `hermes-<hash>`.
@@ -402,6 +448,41 @@ mod tests {
         ));
         let own = occupancy_from_agents([GATEWAY]).unwrap();
         assert_eq!(own.get("db121").unwrap(), "nprd-apps/hermes/gateway");
+        let extra = AgentRef {
+            cluster: "nprd-apps",
+            namespace: "hermes",
+            name: "a1b2c",
+        };
+        assert!(is_hash_name("a1b2c"));
+        assert!(!is_hash_name("gateway"));
+        assert!(!is_hash_name("space-1"));
+        assert_eq!(space_hash(extra), "a1b2c");
+        assert_eq!(oidc_backend_slug(extra), "hermes-a1b2c");
+        assert_eq!(space_ingress_host(extra), "a1b2c.hermes.dataknife.net");
+        let empty = std::collections::HashSet::new();
+        let a = allocate_space_name("nprd-apps", "hermes", "lee", &empty, 1).unwrap();
+        assert!(is_hash_name(&a));
+        let mut reserved = std::collections::HashSet::new();
+        reserved.insert(a.clone());
+        let b = allocate_space_name("nprd-apps", "hermes", "lee", &reserved, 1).unwrap();
+        assert_ne!(a, b);
+        assert!(is_hash_name(&b));
+        let leftover = AgentRef {
+            cluster: "nprd-apps",
+            namespace: "hermes",
+            name: "space-1",
+        };
+        let leftover_hash = space_hash(leftover);
+        let mut live = std::collections::HashSet::new();
+        live.insert("gateway".into());
+        live.insert("db121".into());
+        live.insert("space-1".into());
+        live.insert(leftover_hash.clone());
+        let c = allocate_space_name("nprd-apps", "hermes", "lee", &live, 1).unwrap();
+        assert!(is_hash_name(&c));
+        assert_ne!(c, leftover_hash);
+        assert_ne!(c, "db121");
+        assert_ne!(c, "space-1");
         let spec = AgentAuthSpec {
             mode: AgentAuthMode::Oidc,
             public_url: Some("https://hermes.dataknife.net".into()),

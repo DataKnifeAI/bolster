@@ -16,10 +16,12 @@ Input is `cluster/namespace/name` (Slice 0: `nprd-apps/hermes/gateway`).
 
 | Piece | Value |
 |-------|--------|
-| Hash | `sha256(input)[:5 hex]` — `db121` |
-| k8s / Authentik slug | `hermes-<hash>` — `hermes-db121` |
-| OAuth client | `{slug}-webapp` — `hermes-db121-webapp` |
-| Ingress host | `<hash>.hermes.dataknife.net` — `db121.hermes.dataknife.net` |
+| Extra-space k8s name | 5-hex id (`a1b2c`) — STS, Service, `{name}-config`, pod `{name}-0` |
+| Extra-space hash | that name (allocated from cluster/namespace/owner/time, **not** `space-N`) |
+| Slice 0 | STS `gateway`; hash `sha256(nprd-apps/hermes/gateway)[:5]` — `db121` |
+| Authentik slug | `hermes-<hash>` — `hermes-a1b2c` / `hermes-db121` |
+| OAuth client | `{slug}-webapp` |
+| Ingress host | `<hash>.hermes.dataknife.net` |
 | Machine URL | `https://<hash>.hermes.dataknife.net` |
 | TLS | one Certificate `*.hermes.dataknife.net`, Let's Encrypt **DNS-01**, operator-owned |
 
@@ -27,7 +29,8 @@ Input is `cluster/namespace/name` (Slice 0: `nprd-apps/hermes/gateway`).
 publish `https://hermes.dataknife.net`. Director Hermes Web and Copy machine
 URL are the hash host. LAN DNS is UniFi **Host (A)**
 `*.hermes.dataknife.net` (Alias/CNAME rejects `*`). Collision on 5 hex:
-director retries a new Agent name.
+`allocate_space_name` probes another n (up to 2^20); `Exhausted` if none
+are free.
 
 **Friday** is the Hermes Desktop Remote label only. Never Authentik name,
 slug, `client_id`, Ingress host, or `metadata.name`.

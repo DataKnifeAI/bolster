@@ -236,10 +236,6 @@ pub fn size_fits(settings: &Settings, id: &str) -> bool {
         && mem_mi(&t.disk) <= mem_mi(&settings.hard_top.disk)
 }
 
-pub fn next_space_name(existing: &[String]) -> String {
-    next_numbered_name("space", existing)
-}
-
 pub fn next_worker_name(existing: &[String]) -> String {
     next_numbered_name("worker", existing)
 }
@@ -255,7 +251,7 @@ fn next_numbered_name(prefix: &str, existing: &[String]) -> String {
     }
 }
 
-/// `space-1-0` → `space-1`.
+/// `a1b2c-0` → `a1b2c` (also leftover `space-1-0` → `space-1`).
 pub fn sts_name_from_pod(pod: &str) -> &str {
     pod.rsplit_once('-').map(|(a, _)| a).unwrap_or(pod)
 }
@@ -757,13 +753,10 @@ mod tests {
     fn slice0_delete_is_named_gateway() {
         assert_eq!(SLICE0_NAME, "gateway");
         assert_eq!(pvc_name("gateway"), "data-gateway-0");
-        assert_eq!(next_space_name(&["gateway".into()]), "space-1");
-        assert_eq!(
-            next_space_name(&["gateway".into(), "space-1".into()]),
-            "space-2"
-        );
+        assert_eq!(pvc_name("a1b2c"), "data-a1b2c-0");
         assert_eq!(next_worker_name(&[]), "worker-1");
         assert_eq!(next_worker_name(&["worker-1".into()]), "worker-2");
+        assert_eq!(sts_name_from_pod("a1b2c-0"), "a1b2c");
         assert_eq!(sts_name_from_pod("space-1-0"), "space-1");
         assert_eq!(sts_name_from_pod("gateway-0"), "gateway");
     }
