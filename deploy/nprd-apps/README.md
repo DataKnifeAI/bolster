@@ -153,7 +153,11 @@ application name is the 5-hex space name. Backend slug is `hermes-<hash>`. Extra
 spaces use the hash as the k8s name; Slice 0 `gateway` still digests
 `cluster/namespace/name`. Ingress host is
 `<hash>.hermes.dataknife.net`. Keep
-`HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven.
+`HERMES_DASHBOARD_SESSION_TOKEN` until Sign in is human-proven. Delete Space
+drops that Authentik application and OAuth2 provider (best-effort; 404/403
+warn, k8s still goes). Overlay leftover slug `hermes` / `hermes-webapp` is not
+deleted. The operator Role needs **Can delete Application** and **Can delete
+OAuth2/OpenID Provider** in addition to the existing view/add/change set.
 
 ## PVC home (not git)
 

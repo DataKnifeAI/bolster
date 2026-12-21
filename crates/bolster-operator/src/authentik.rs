@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use bolster_crd::{
     adopt_oidc_slug, occupancy_from_slugs, oidc_backend_slug, oidc_backend_slug_legacy,
-    AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired,
+    AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired, SPACE_HASH_HEX_LEN,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -357,6 +357,72 @@ impl Client {
         }
     }
 
+    /// 204 / 404 are success. Empty bodies are not JSON.
+    async fn delete_ok(&self, path: &str) -> Result<(), Error> {
+        let url = format!("{}{path}", self.base);
+        let response = self
+            .http
+            .request(reqwest::Method::DELETE, &url)
+            .bearer_auth(&self.token)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()
+            .await?;
+        let status = response.status();
+        let bytes = response.bytes().await?;
+        if status.as_u16() == 404 {
+            return Ok(());
+        }
+        if !status.is_success() {
+            let raw = String::from_utf8_lossy(&bytes);
+            return Err(Error::Http {
+                method: "DELETE".into(),
+                path: path.to_string(),
+                status: status.as_u16(),
+                body: truncate_body(&raw),
+            });
+        }
+        Ok(())
+    }
+
+    /// Drop this machine's Authentik app (`hermes-<hash>`) and OAuth2 provider.
+    /// 404 is a no-op. Does not touch leftover overlay slug `hermes` / `hermes-webapp`.
+    pub async fn drop_space_oidc(&self, agent: AgentRef<'_>) -> Result<(), Error> {
+        let mut slugs = vec![oidc_backend_slug(agent), oidc_backend_slug_legacy(agent)];
+        slugs.sort();
+        slugs.dedup();
+        let mut seen_provider = Vec::new();
+        for slug in slugs {
+            if !is_space_oidc_slug(&slug) {
+                continue;
+            }
+            let app = self.find_application(&slug).await?;
+            let provider_pk = app.as_ref().and_then(|a| a.provider);
+            if app.is_some() {
+                self.delete_ok(&format!("/api/v3/core/applications/{slug}/"))
+                    .await?;
+                tracing::info!(slug = %slug, "deleted Authentik application");
+            }
+            if let Some(pk) = provider_pk {
+                if !seen_provider.contains(&pk) {
+                    self.delete_ok(&format!("/api/v3/providers/oauth2/{pk}/"))
+                        .await?;
+                    seen_provider.push(pk);
+                    tracing::info!(pk, slug = %slug, "deleted Authentik OAuth2 provider");
+                }
+            }
+            let client_id = format!("{slug}-webapp");
+            if let Some(p) = self.find_provider(&client_id).await? {
+                if !seen_provider.contains(&p.pk) {
+                    self.delete_ok(&format!("/api/v3/providers/oauth2/{}/", p.pk))
+                        .await?;
+                    seen_provider.push(p.pk);
+                    tracing::info!(pk = p.pk, client_id = %client_id, "deleted Authentik OAuth2 provider");
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn find_user(&self, username: &str) -> Result<Option<User>, Error> {
         let list: List<User> = self
             .json(
@@ -598,6 +664,19 @@ pub async fn ensure_space(
         .desired_oidc(agent, &taken)?
         .ok_or(Error::NotFound("oidc desired client"))?;
     client.ensure(&desired).await
+}
+
+/// Director Delete space. Best-effort; 404 is success. Never logs the token.
+pub async fn drop_space(agent: AgentRef<'_>) -> Result<(), Error> {
+    Client::from_env()?.drop_space_oidc(agent).await
+}
+
+/// Extra-space slugs only: `hermes-` plus 5- or leftover 16-hex. Not `hermes` / `hermes-webapp`.
+fn is_space_oidc_slug(slug: &str) -> bool {
+    slug.strip_prefix("hermes-").is_some_and(|h| {
+        (h.len() == SPACE_HASH_HEX_LEN || h.len() == 16)
+            && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 /// `bolster-operator authentik-ensure` — env in, no secrets on argv.
@@ -1006,5 +1085,153 @@ mod tests {
         let client = Client::new(server.uri(), "token").unwrap();
         let err = client.ensure(&desired()).await.unwrap_err();
         assert!(matches!(err, Error::MissingUser(u) if u == "lee"));
+    }
+
+    #[test]
+    fn space_oidc_slug_is_hash_only() {
+        assert!(is_space_oidc_slug("hermes-fdc5f"));
+        assert!(is_space_oidc_slug("hermes-db121"));
+        assert!(is_space_oidc_slug("hermes-0123456789abcdef"));
+        assert!(!is_space_oidc_slug("hermes"));
+        assert!(!is_space_oidc_slug("hermes-webapp"));
+        assert!(!is_space_oidc_slug("hermes-gateway"));
+        assert!(!is_space_oidc_slug("gateway"));
+        assert!(!is_space_oidc_slug("hermes-FDC5F"));
+    }
+
+    const SPACE: AgentRef<'static> = AgentRef {
+        cluster: "nprd-apps",
+        namespace: "hermes",
+        name: "fdc5f",
+    };
+
+    #[tokio::test]
+    async fn drop_deletes_application_then_provider() {
+        let server = MockServer::start().await;
+        let slug = oidc_backend_slug(SPACE);
+        assert_eq!(slug, "hermes-fdc5f");
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes-fdc5f/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": "app-uuid",
+                "name": "fdc5f",
+                "slug": "hermes-fdc5f",
+                "provider": 9,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/v3/core/applications/hermes-fdc5f/"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/v3/providers/oauth2/9/"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let sixteen = format!(
+            "/api/v3/core/applications/{}/",
+            oidc_backend_slug_legacy(SPACE)
+        );
+        Mock::given(method("GET"))
+            .and(path(sixteen.as_str()))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({ "detail": "not found" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        client.drop_space_oidc(SPACE).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn drop_deletes_legacy_slug_application() {
+        let server = MockServer::start().await;
+        let sixteen = oidc_backend_slug_legacy(SPACE);
+        let sixteen_path = format!("/api/v3/core/applications/{sixteen}/");
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes-fdc5f/"))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({ "detail": "not found" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(sixteen_path.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": "legacy-uuid",
+                "name": "fdc5f",
+                "slug": sixteen,
+                "provider": 11,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path(sixteen_path.as_str()))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/v3/providers/oauth2/11/"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        client.drop_space_oidc(SPACE).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn drop_missing_application_is_ok() {
+        let server = MockServer::start().await;
+        let sixteen = format!(
+            "/api/v3/core/applications/{}/",
+            oidc_backend_slug_legacy(SPACE)
+        );
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes-fdc5f/"))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({ "detail": "not found" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(sixteen.as_str()))
+            .respond_with(
+                ResponseTemplate::new(404).set_body_json(json!({ "detail": "not found" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        client.drop_space_oidc(SPACE).await.unwrap();
     }
 }

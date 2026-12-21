@@ -892,7 +892,21 @@ async fn remove_space(app: &App, name: &str) -> anyhow::Result<Vec<SpaceView>> {
         pvc.delete(&pvc_name(name), &dp).await,
     );
     drop_hist(app, name);
+    drop_space_oidc(app, name).await;
     load_spaces(app).await
+}
+
+async fn drop_space_oidc(app: &App, name: &str) {
+    if name == SLICE0_NAME {
+        return;
+    }
+    if !authentik_token_present() {
+        tracing::debug!("AUTHENTIK_TOKEN unset; skip Authentik drop");
+        return;
+    }
+    if let Err(err) = crate::authentik::drop_space(app.agent(name)).await {
+        tracing::warn!(space = %name, error = %err, "Authentik OIDC drop failed");
+    }
 }
 
 fn is_not_found(err: &kube::Error) -> bool {
