@@ -1478,11 +1478,34 @@ function spark(values, ymax) {
   const fill = "0," + h + " " + pts + " " + w + "," + h;
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark='${JSON.stringify(values)}' data-ymax="${cap}"><polygon points="${fill}" fill="currentColor" opacity=".18"/><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 }
+function qtyGi(s) {
+  const t = String(s || "");
+  const n = parseFloat(t);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (/ti/i.test(t)) return n * 1024;
+  if (/gi/i.test(t)) return n;
+  if (/mi/i.test(t)) return n / 1024;
+  if (/ki/i.test(t)) return n / 1048576;
+  return n;
+}
+function sparkSample(pct, unit, cap) {
+  const p = Number(pct) || 0;
+  if (unit === "%") return Math.round(p) + "%";
+  if (unit === "GiB") {
+    const gi = qtyGi(cap) * p / 100;
+    if (gi >= 10) return gi.toFixed(1) + " GiB";
+    if (gi >= 1) return gi.toFixed(2) + " GiB";
+    const mi = gi * 1024;
+    return (mi >= 10 ? mi.toFixed(0) : mi.toFixed(1)) + " MiB";
+  }
+  if (unit === "Mbps") return Math.round(1000 * p / 100) + " Mbps";
+  return p + (unit || "");
+}
 function usageCard(label, now, cap, pct, values, unit) {
   const cls = pct >= 90 ? "hot" : pct >= 75 ? "warn" : "";
   return `<div class="usage-card">
     <div class="top"><b>${label}</b><span>${now} / ${cap}</span></div>
-    ${spark(values, histPctCap()).replace("<svg", `<svg data-unit="${unit}" data-label="${label}"`)}
+    ${spark(values, histPctCap()).replace("<svg", `<svg data-unit="${esc(unit)}" data-label="${esc(label)}" data-cap="${esc(String(cap))}"`)}
     <div class="bar ${cls}"><i style="width:${Math.min(100, pct)}%"></i></div>
   </div>`;
 }
@@ -1510,8 +1533,8 @@ function usageGraphs(obj) {
   const t = templates[obj.size] || templates.small;
   const u = obj.usage || {};
   return `<div class="usage">
-    ${usageCard("CPU", u.cpu || "—", t.cpu + " cores", u.cpuPct || 0, u.cpuHist || [], "%")}
-    ${usageCard("Memory", u.mem || "—", t.mem, u.memPct || 0, u.memHist || [], "GiB")}
+    ${usageCard("CPU", u.cpu || "—", (obj.cpu || t.cpu) + " cores", u.cpuPct || 0, u.cpuHist || [], "%")}
+    ${usageCard("Memory", u.mem || "—", obj.mem || t.mem, u.memPct || 0, u.memHist || [], "GiB")}
     ${usageCard("Disk", u.disk || "—", obj.diskCap || t.disk, u.diskPct || 0, u.diskHist || [], "GiB")}
     ${usageCard("Network", u.net || "—", "1 Gbps", u.netPct || 0, u.netHist || [], "Mbps")}
   </div>`;
@@ -2275,8 +2298,8 @@ document.body.addEventListener("mousemove", (e) => {
   if (!vals.length) return;
   const rect = g.getBoundingClientRect();
   const i = Math.max(0, Math.min(vals.length - 1, Math.round((e.clientX - rect.left) / Math.max(rect.width, 1) * (vals.length - 1))));
-  const ago = (vals.length - 1 - i) * 5;
-  chartTip.textContent = g.dataset.label + "  " + vals[i] + (g.dataset.unit || "") + "  ·  " + (ago ? ago + "m ago" : "now");
+  const when = i === vals.length - 1 ? "now" : (vals.length - 1 - i) + " samples ago";
+  chartTip.textContent = g.dataset.label + "  " + sparkSample(vals[i], g.dataset.unit || "", g.dataset.cap || "") + "  ·  " + when;
   chartTip.style.display = "block";
   chartTip.style.left = Math.min(window.innerWidth - 160, e.clientX + 12) + "px";
   chartTip.style.top = (e.clientY - 28) + "px";

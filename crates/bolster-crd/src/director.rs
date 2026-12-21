@@ -139,6 +139,10 @@ mod tests {
         assert!(HTML.contains("function patchLive"));
         assert!(HTML.contains("function histPctCap"));
         assert!(HTML.contains("spark(values, histPctCap())"));
+        assert!(HTML.contains("function sparkSample"));
+        assert!(HTML.contains("function qtyGi"));
+        assert!(HTML.contains("data-cap="));
+        assert!(HTML.contains("obj.mem || t.mem"));
         assert!(HTML.contains("function patchModels"));
         assert!(HTML.contains("function heads(force)"));
         assert!(!HTML.contains("aria-label=\"Hermes Desktop\""));
