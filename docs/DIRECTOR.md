@@ -59,7 +59,11 @@ Extra spaces get `bolster.dataknife.ai/space` so they do not join the gateway
 Service. Request space writes `{name}-config` with hash `public_url`, then the
 operator ensures Authentik (`hermes-<hash>-webapp`) and pins
 `dashboard.oauth.self_hosted`. Session token stays as fallback until Sign in is
-human-proven. Delete removes that ConfigMap. Overlay STS `gateway` is the clone template (`replicas:
+human-proven. Delete removes that ConfigMap and, when `AUTHENTIK_TOKEN` is set,
+the Authentik application plus OAuth2 provider (`hermes-<hash>` /
+`hermes-<hash>-webapp`). A missing Authentik object or 403 is a warning, not a
+failed k8s delete. Overlay leftover slug `hermes` / `hermes-webapp` is not
+touched. Overlay STS `gateway` is the clone template (`replicas:
 0`); overlay does not publish a Slice 0 Ingress. GitLab `deploy-gateway`
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.

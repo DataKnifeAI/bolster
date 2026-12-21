@@ -83,6 +83,7 @@ SSO).
 - [x] Request space clones STS + hash Ingress + `{name}-config` (1-user `lee`)
 - [x] Overlay Slice 0 STS is clone template (`replicas: 0`); no apex Ingress
 - [x] Request space / extra-space reconcile ensures Authentik OIDC (`hermes-<hash>`) and writes `dashboard.oauth.self_hosted` (1-user `lee`; no Agent CR)
+- [x] Delete space drops Authentik application + OAuth2 provider (best-effort; not overlay leftover `hermes`)
 - [ ] Request space creates `Agent` CR (SSO bind is operator Authentik ensure above)
 
 ### Slice 1 — Inferge on the gateway
