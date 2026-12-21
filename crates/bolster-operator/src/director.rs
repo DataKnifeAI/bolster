@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Path, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -49,6 +49,8 @@ use crate::spaces::{
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
 const HTML: &str = include_str!("../../../web/director.html");
+const MASCOT_POSTER: &[u8] = include_bytes!("../../../web/assets/hermes-girl-panel.jpg");
+const MASCOT_VIDEO: &[u8] = include_bytes!("../../../web/assets/hermes-girl-panel.mp4");
 const FIELD_MANAGER: &str = "bolster-operator";
 const SETTINGS_TRIES: u32 = 8;
 static REQ_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -299,6 +301,8 @@ fn router(app: App) -> Router {
     let state = Arc::new(app);
     Router::new()
         .route("/", get(index))
+        .route("/assets/hermes-girl-panel.jpg", get(mascot_poster))
+        .route("/assets/hermes-girl-panel.mp4", get(mascot_video))
         .route("/api/health", get(health))
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/spaces", get(list_spaces).post(request_space))
@@ -399,6 +403,26 @@ fn mutate_ok(app: &App, peer: Ipv4Addr, headers: &HeaderMap) -> bool {
 
 async fn index() -> Html<&'static str> {
     Html(HTML)
+}
+
+async fn mascot_poster() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        MASCOT_POSTER,
+    )
+}
+
+async fn mascot_video() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "video/mp4"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        MASCOT_VIDEO,
+    )
 }
 
 async fn health() -> Json<Value> {
@@ -3523,6 +3547,19 @@ mod tests {
         assert!(HTML.contains("function patchModels"));
         assert!(HTML.contains("function heads(force)"));
         assert!(!HTML.contains("aria-label=\"Hermes Desktop\""));
+        assert!(HTML.contains("function upgradePanel"));
+        assert!(HTML.contains("function patchUpgrade"));
+        assert!(HTML.contains("/assets/hermes-girl-panel.mp4"));
+        assert!(HTML.contains("upgrade-mascot"));
+        assert!(!HTML.contains("const MOCK"));
+    }
+
+    #[test]
+    fn upgrade_mascot_assets_are_baked() {
+        assert!(MASCOT_POSTER.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(MASCOT_POSTER.len() > 50_000);
+        assert!(MASCOT_VIDEO.len() > 1_000_000);
+        assert!(MASCOT_VIDEO.windows(4).any(|w| w == b"ftyp"));
     }
 
     #[test]
