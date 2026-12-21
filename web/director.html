@@ -1358,9 +1358,12 @@ function series(seed, n, base, amp) {
   for (let i = 0; i < n; i++) out.push(Math.max(2, Math.round(base + Math.sin(i / 2.4 + seed) * amp + (i % 5) * 1.4)));
   return out;
 }
+function histPctCap() {
+  return 100;
+}
 function spark(values, ymax) {
   const w = 160, h = 36;
-  const cap = ymax > 0 ? ymax : 100;
+  const cap = ymax > 0 ? ymax : histPctCap();
   if (!values.length) {
     return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark="[]" data-ymax="${cap}"><text x="8" y="22" fill="currentColor" font-size="10" opacity=".55">no samples</text></svg>`;
   }
@@ -1373,7 +1376,7 @@ function usageCard(label, now, cap, pct, values, unit) {
   const cls = pct >= 90 ? "hot" : pct >= 75 ? "warn" : "";
   return `<div class="usage-card">
     <div class="top"><b>${label}</b><span>${now} / ${cap}</span></div>
-    ${spark(values, 100).replace("<svg", `<svg data-unit="${unit}" data-label="${label}"`)}
+    ${spark(values, histPctCap()).replace("<svg", `<svg data-unit="${unit}" data-label="${label}"`)}
     <div class="bar ${cls}"><i style="width:${Math.min(100, pct)}%"></i></div>
   </div>`;
 }
@@ -1512,7 +1515,7 @@ function renderModels() {
       ${s ? `
       <div class="space-pick">
         ${ic.space}
-        <select data-model-space aria-label="Space">
+        <select data-model-space data-names="${namesKey(list)}" aria-label="Space">
           ${list.map(x => `<option value="${x.name}" ${x.name===s.name?"selected":""}>${displayName(x)}</option>`).join("")}
         </select>
       </div>
@@ -1783,7 +1786,7 @@ function renderFleet() {
             <div class="n">${phaseDot(x.phase)}${x.title}</div>
           </button>`).join("") || '<div class="empty">No workers. Spin one.</div>'}
       </div>
-      <div class="inspect" data-for="${w ? w.name : ""}">${w ? inspectWorker(w) : '<p class="note">No fleet workers on this cluster yet. Spin clones the gateway STS with no Ingress. Unattended Hermes — no Desktop.</p>'}</div>
+      <div class="inspect" data-for="${w ? w.name : ""}" data-phase="${w ? w.phase : ""}">${w ? inspectWorker(w) : '<p class="note">No fleet workers on this cluster yet. Spin clones the gateway STS with no Ingress. Unattended Hermes — no Desktop.</p>'}</div>
     </div>`;
   const listEl = $("fleet").querySelector(".list");
   if (listEl) listEl.dataset.names = namesKey(workers);
@@ -1845,7 +1848,7 @@ function patchList(pane, items, selectedName, pickAttr, labelFn, subFn) {
   const names = namesKey(items);
   if (list.dataset.names !== names) return false;
   items.forEach(x => {
-    const row = list.querySelector("[" + pickAttr + "=\"" + x.name + "\"]");
+    const row = list.querySelector("[" + pickAttr + "=\"" + CSS.escape(x.name) + "\"]");
     if (!row) return;
     row.setAttribute("aria-selected", String(x.name === selectedName));
     const n = row.querySelector(".n");
@@ -1882,13 +1885,32 @@ function patchLive() {
     const w = workers.find(x => x.name === selectedWorker) || workers[0];
     if (w) selectedWorker = w.name;
     const box = on.querySelector(".inspect");
-    if (!box || box.dataset.for !== (w ? w.name : "") || !patchList(on, workers, selectedWorker, "data-w-pick", x => x.title, () => "")) {
+    const wasPhase = box && box.dataset.phase;
+    if (!box || box.dataset.for !== (w ? w.name : "") || !patchList(on, workers, selectedWorker, "data-w-pick", x => x.title, x => x.phase === "provisioning" ? provisionStepLabel(x, WORKER_STEPS) : "")) {
       renderFleet();
       return;
     }
-    if (w) patchUsageRoot(box, w);
+    if (w) {
+      if (w.phase === "provisioning") patchProvision(box, w, WORKER_STEPS);
+      else if (wasPhase === "provisioning") { renderFleet(); return; }
+      else patchUsageRoot(box, w);
+      box.dataset.phase = w.phase;
+    }
     return;
   }
+  if (on.id === "models") { patchModels(); return; }
+  if (on.id === "audit") { renderAudit(); return; }
+}
+function patchModels() {
+  const pane = $("models");
+  const list = mine();
+  const sel = pane && pane.querySelector("[data-model-space]");
+  if (!sel) { renderModels(); return; }
+  const names = namesKey(list);
+  if (sel.dataset.names === names) return;
+  const cur = sel.value;
+  sel.innerHTML = list.map(x => `<option value="${x.name}" ${x.name === cur ? "selected" : ""}>${displayName(x)}</option>`).join("");
+  sel.dataset.names = names;
 }
 function render() {
   if (!signedIn) {
