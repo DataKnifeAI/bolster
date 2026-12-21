@@ -655,7 +655,7 @@ function armSpacesPoll() {
   spacesPollTimer = setInterval(() => {
     if (spacesPollBusy || createBusy) return;
     spacesPollBusy = true;
-    loadSpaces().then(() => render()).finally(() => { spacesPollBusy = false; });
+    loadSpaces().then(() => patchLive()).finally(() => { spacesPollBusy = false; });
   }, ms);
 }
 
@@ -934,10 +934,10 @@ async function waitUntil(kind, name) {
     const obj = isWorker ? workers.find(x => x.name === name) : spaces.find(x => x.name === name);
     if (obj && obj.phase === "running") {
       toast(isWorker ? "worker running" : ("space ready · " + (obj.hash || obj.name)));
-      render();
+      patchLive();
       return;
     }
-    render();
+    patchLive();
     await new Promise(r => setTimeout(r, 1500));
     await (isWorker ? loadWorkers() : loadSpaces());
   }
@@ -945,11 +945,11 @@ async function waitUntil(kind, name) {
   const last = isWorker ? workers.find(x => x.name === name) : spaces.find(x => x.name === name);
   if (last && last.phase === "running") {
     toast(isWorker ? "worker running" : ("space ready · " + (last.hash || last.name)));
-    render();
+    patchLive();
     return;
   }
   toast("still creating");
-  render();
+  patchLive();
 }
 function requestSpace() {
   if (createInFlight()) return;
@@ -965,7 +965,7 @@ function requestSpace() {
       await waitUntil("space", created && created.name);
     })
     .catch(err => toast(String(err.message || err)))
-    .finally(() => { createBusy = false; render(); });
+    .finally(() => { createBusy = false; heads(); patchLive(); });
 }
 function requestSpaceDemo() {
   const warm = spaces.find(s => s.phase === "unclaimed");
@@ -1178,8 +1178,11 @@ function saveCfg(spaceName, form) {
   toast("config saved on " + s.name);
   render();
 }
-function heads() {
+function heads(force) {
   if (!signedIn) {
+    const key = "signin";
+    if (!force && heads._key === key) return;
+    heads._key = key;
     $("head").innerHTML = `<h1>SIGN IN</h1><p>Authentik SSO. Spaces bind owner from this session.</p><div class="head-end">${headStatus()}</div>`;
     return;
   }
@@ -1193,6 +1196,9 @@ function heads() {
   };
   const [h, p] = titles[tab];
   const busy = tab === "spaces" && createInFlight();
+  const key = [tab, busy].join("|");
+  if (!force && heads._key === key) return;
+  heads._key = key;
   const plus = tab === "spaces"
     ? `<button type="button" class="btn primary icon${busy ? " busy" : ""}" ${busy ? "disabled" : ""} data-request="1" aria-label="${busy ? "Creating space" : "Create Space"}">${busy ? ic.spin : ic.plus}</button>`
     : tab === "fleet"
@@ -1352,21 +1358,25 @@ function series(seed, n, base, amp) {
   for (let i = 0; i < n; i++) out.push(Math.max(2, Math.round(base + Math.sin(i / 2.4 + seed) * amp + (i % 5) * 1.4)));
   return out;
 }
-function spark(values) {
+function histPctCap() {
+  return 100;
+}
+function spark(values, ymax) {
   const w = 160, h = 36;
+  const cap = ymax > 0 ? ymax : histPctCap();
   if (!values.length) {
-    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark="[]"><text x="8" y="22" fill="currentColor" font-size="10" opacity=".55">no samples</text></svg>`;
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark="[]" data-ymax="${cap}"><text x="8" y="22" fill="currentColor" font-size="10" opacity=".55">no samples</text></svg>`;
   }
-  const max = Math.max(...values, 1);
-  const pts = values.map((v, i) => (i / (values.length - 1) * w).toFixed(1) + "," + (h - v / max * (h - 2)).toFixed(1)).join(" ");
+  const span = Math.max(values.length - 1, 1);
+  const pts = values.map((v, i) => (i / span * w).toFixed(1) + "," + (h - Math.min(Number(v) || 0, cap) / cap * (h - 2)).toFixed(1)).join(" ");
   const fill = "0," + h + " " + pts + " " + w + "," + h;
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark='${JSON.stringify(values)}'><polygon points="${fill}" fill="currentColor" opacity=".18"/><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" data-spark='${JSON.stringify(values)}' data-ymax="${cap}"><polygon points="${fill}" fill="currentColor" opacity=".18"/><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
 }
 function usageCard(label, now, cap, pct, values, unit) {
   const cls = pct >= 90 ? "hot" : pct >= 75 ? "warn" : "";
   return `<div class="usage-card">
     <div class="top"><b>${label}</b><span>${now} / ${cap}</span></div>
-    ${spark(values).replace("<svg", `<svg data-unit="${unit}" data-label="${label}"`)}
+    ${spark(values, histPctCap()).replace("<svg", `<svg data-unit="${unit}" data-label="${label}"`)}
     <div class="bar ${cls}"><i style="width:${Math.min(100, pct)}%"></i></div>
   </div>`;
 }
@@ -1442,7 +1452,6 @@ function spaceStats(s) {
 }
 function inspect(s, admin) {
   const mineIt = s.owner === me;
-  const deep = "hermes://open/settings";
   const stopped = s.phase === "stopped";
   const pending = pendingReq("space", s.name);
   return `
@@ -1452,7 +1461,6 @@ function inspect(s, admin) {
     <div class="actions">
       <div class="pack">
         <button type="button" class="btn primary icon" data-open="${esc(s.web || s.url)}" aria-label="Hermes Web">${ic.web}</button>
-        <button type="button" class="btn primary icon" data-deeplink="${deep}" aria-label="Hermes Desktop">${ic.desk}</button>
         <button type="button" class="btn icon" data-copy="${esc(s.url)}" aria-label="Copy machine URL">${ic.copy}</button>
       </div>
       <div class="pack">
@@ -1471,7 +1479,11 @@ function renderSpaces() {
   const list = mine();
   const s = list.find(x => x.name === selected) || list[0];
   if (s) selected = s.name;
-  $("spaces").innerHTML = `
+  const pane = $("spaces");
+  const prev = pane.querySelector(".inspect");
+  const folds = captureFolds(prev);
+  const scroll = prev ? prev.scrollTop : 0;
+  pane.innerHTML = `
     <div class="spaces">
       <div class="list">
         ${list.map(x => `
@@ -1482,8 +1494,13 @@ function renderSpaces() {
             </div>
           </button>`).join("") || '<div class="empty">No space yet. Create one.</div>'}
       </div>
-      <div class="inspect">${s ? inspect(s) : '<p class="note">Create a space. You become owner from this sign-in. There is no separate claim step.</p>'}</div>
+      <div class="inspect" data-for="${s ? s.name : ""}" data-phase="${s ? s.phase : ""}">${s ? inspect(s) : '<p class="note">Create a space. You become owner from this sign-in. There is no separate claim step.</p>'}</div>
     </div>`;
+  const listEl = pane.querySelector(".list");
+  if (listEl) listEl.dataset.names = namesKey(list);
+  const box = pane.querySelector(".inspect");
+  applyFolds(box, folds);
+  if (box) box.scrollTop = scroll;
 }
 function renderModels() {
   const list = mine();
@@ -1498,7 +1515,7 @@ function renderModels() {
       ${s ? `
       <div class="space-pick">
         ${ic.space}
-        <select data-model-space aria-label="Space">
+        <select data-model-space data-names="${namesKey(list)}" aria-label="Space">
           ${list.map(x => `<option value="${x.name}" ${x.name===s.name?"selected":""}>${displayName(x)}</option>`).join("")}
         </select>
       </div>
@@ -1769,8 +1786,131 @@ function renderFleet() {
             <div class="n">${phaseDot(x.phase)}${x.title}</div>
           </button>`).join("") || '<div class="empty">No workers. Spin one.</div>'}
       </div>
-      <div class="inspect">${w ? inspectWorker(w) : '<p class="note">No fleet workers on this cluster yet. Spin clones the gateway STS with no Ingress. Unattended Hermes — no Desktop.</p>'}</div>
+      <div class="inspect" data-for="${w ? w.name : ""}" data-phase="${w ? w.phase : ""}">${w ? inspectWorker(w) : '<p class="note">No fleet workers on this cluster yet. Spin clones the gateway STS with no Ingress. Unattended Hermes — no Desktop.</p>'}</div>
     </div>`;
+  const listEl = $("fleet").querySelector(".list");
+  if (listEl) listEl.dataset.names = namesKey(workers);
+}
+function namesKey(items) {
+  return items.map(x => x.name).join("|");
+}
+function captureFolds(root) {
+  const o = {};
+  if (!root) return o;
+  root.querySelectorAll("details").forEach(d => {
+    const k = ((d.querySelector("summary") || {}).textContent || "").trim();
+    if (k) o[k] = d.open;
+  });
+  return o;
+}
+function applyFolds(root, o) {
+  if (!root || !o) return;
+  root.querySelectorAll("details").forEach(d => {
+    const k = ((d.querySelector("summary") || {}).textContent || "").trim();
+    if (k in o) d.open = o[k];
+  });
+}
+function patchProvision(root, obj, steps) {
+  if (!root) return;
+  if (!obj || obj.phase !== "provisioning") return;
+  const n = createStep(obj, steps);
+  const label = steps[Math.min(n, steps.length - 1)] || "Creating";
+  let bar = root.querySelector(".progress");
+  if (!bar) {
+    const h = root.querySelector(".inspect-h");
+    const wrap = document.createElement("div");
+    wrap.innerHTML = provisionPanel(obj, steps);
+    const actions = root.querySelector(".actions");
+    const at = actions && actions.nextSibling;
+    [...wrap.childNodes].forEach(node => root.insertBefore(node, at || h && h.nextSibling));
+    bar = root.querySelector(".progress");
+  }
+  if (bar) bar.setAttribute("aria-valuetext", label);
+  const ol = root.querySelector("ol.steps");
+  if (ol) {
+    [...ol.children].forEach((li, i) => {
+      li.className = i < n ? "ok" : i === n ? "on" : "";
+    });
+  }
+}
+function patchUsageRoot(root, obj) {
+  const u = root.querySelector(".usage");
+  if (u) u.outerHTML = usageGraphs(obj);
+  const st = root.querySelector(".st");
+  if (st && obj.phase) {
+    st.className = "st " + obj.phase;
+    st.textContent = obj.phase;
+  }
+}
+function patchList(pane, items, selectedName, pickAttr, labelFn, subFn) {
+  const list = pane.querySelector(".list");
+  if (!list) return false;
+  const names = namesKey(items);
+  if (list.dataset.names !== names) return false;
+  items.forEach(x => {
+    const row = list.querySelector("[" + pickAttr + "=\"" + CSS.escape(x.name) + "\"]");
+    if (!row) return;
+    row.setAttribute("aria-selected", String(x.name === selectedName));
+    const n = row.querySelector(".n");
+    const m = row.querySelector(".m");
+    const nextN = phaseDot(x.phase) + labelFn(x);
+    if (n && n.innerHTML !== nextN) n.innerHTML = nextN;
+    const nextM = subFn ? subFn(x) : "";
+    if (m && m.textContent !== nextM) m.textContent = nextM;
+  });
+  return true;
+}
+function patchLive() {
+  const on = document.querySelector(".pane.on");
+  if (!on) { render(); return; }
+  if (on.id === "spaces") {
+    const list = mine();
+    const s = list.find(x => x.name === selected) || list[0];
+    if (s) selected = s.name;
+    const box = on.querySelector(".inspect");
+    const wasPhase = box && box.dataset.phase;
+    if (!box || box.dataset.for !== (s ? s.name : "") || !patchList(on, list, selected, "data-pick", displayName, x => x.phase === "provisioning" ? provisionStepLabel(x, SPACE_STEPS) : x.phase)) {
+      renderSpaces();
+      return;
+    }
+    if (s) {
+      if (s.phase === "provisioning") patchProvision(box, s, SPACE_STEPS);
+      else if (wasPhase === "provisioning") { renderSpaces(); return; }
+      else patchUsageRoot(box, s);
+      box.dataset.phase = s.phase;
+    }
+    return;
+  }
+  if (on.id === "fleet") {
+    const w = workers.find(x => x.name === selectedWorker) || workers[0];
+    if (w) selectedWorker = w.name;
+    const box = on.querySelector(".inspect");
+    const wasPhase = box && box.dataset.phase;
+    if (!box || box.dataset.for !== (w ? w.name : "") || !patchList(on, workers, selectedWorker, "data-w-pick", x => x.title, x => x.phase === "provisioning" ? provisionStepLabel(x, WORKER_STEPS) : "")) {
+      renderFleet();
+      return;
+    }
+    if (w) {
+      if (w.phase === "provisioning") patchProvision(box, w, WORKER_STEPS);
+      else if (wasPhase === "provisioning") { renderFleet(); return; }
+      else patchUsageRoot(box, w);
+      box.dataset.phase = w.phase;
+    }
+    return;
+  }
+  if (on.id === "models") { patchModels(); return; }
+  if (on.id === "audit") { renderAudit(); return; }
+}
+function patchModels() {
+  const pane = $("models");
+  const list = mine();
+  const sel = pane && pane.querySelector("[data-model-space]");
+  if (!sel) { renderModels(); return; }
+  const names = namesKey(list);
+  if (sel.dataset.names === names) return;
+  const cur = sel.value;
+  sel.innerHTML = list.map(x => `<option value="${x.name}" ${x.name === cur ? "selected" : ""}>${displayName(x)}</option>`).join("");
+  sel.dataset.names = names;
 }
 function render() {
   if (!signedIn) {
