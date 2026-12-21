@@ -143,4 +143,21 @@ mod tests {
         assert!(HTML.contains("function heads(force)"));
         assert!(!HTML.contains("aria-label=\"Hermes Desktop\""));
     }
+
+    #[test]
+    fn chrome_hermes_update_is_latest_at_create() {
+        assert!(HTML.contains("function resolveHermes()"));
+        assert!(HTML.contains("function hermesSelect()"));
+        assert!(HTML.contains("!tags.includes(hermesChannel)"));
+        assert!(HTML.contains("data-image"));
+        assert!(HTML.contains("IMAGE_STEPS"));
+        assert!(HTML.contains("ic.get"));
+        assert!(HTML.contains("<span class=\"tag\">update available</span>"));
+        assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(name) + \"/image\""));
+        assert!(HTML.contains("/api/updates/roll"));
+        assert!(HTML.contains("data-image-all-ask"));
+        assert!(!HTML.contains("const MOCK"));
+        assert!(!HTML.contains("MOCK_SEED"));
+        assert!(!HTML.contains("requestSpaceDemo"));
+    }
 }

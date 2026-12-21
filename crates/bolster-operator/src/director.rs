@@ -14,7 +14,7 @@ use axum::extract::{ConnectInfo, Path, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use bolster_crd::{
     allocate_space_name, oidc_backend_slug, space_hash, space_ingress_host, space_public_url,
@@ -31,16 +31,20 @@ use kube::{Api, Client};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::hermes_image::{
+    hermes_channel_ok, hermes_image_ref, load_hermes_catalog, resolve_hermes_tag,
+    stamp_hermes_image, HERMES_FALLBACK_TAG,
+};
 use crate::spaces::{
-    allowed_connect_addr, container_resources, default_settings, disk_expands, image_tag,
-    is_hermes_gateway_sts, is_sts_data_pvc, is_worker_sts, llm_id, migrate_shipped_templates,
-    next_worker_name, openai_endpoint, openai_models_url, parse_model, parse_openai_api_key,
-    parse_openai_base_url, pvc_name, requests_for, set_model_default, set_openai_compat,
-    set_subscription, size_fits, size_from_limits, space_config_name, sts_name_from_pod,
-    yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION, CLASS_ANNOTATION,
-    DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION, OWNER_ANNOTATION,
-    PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME,
-    SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
+    allowed_connect_addr, container_resources, default_settings, disk_expands, hermes_image,
+    image_tag, is_hermes_gateway_sts, is_sts_data_pvc, is_worker_sts, llm_id,
+    migrate_shipped_templates, next_worker_name, openai_endpoint, openai_models_url, parse_model,
+    parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for, set_model_default,
+    set_openai_compat, set_subscription, size_fits, size_from_limits, space_config_name,
+    sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION,
+    CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
+    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
+    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -232,6 +236,20 @@ struct SizeBody {
     to: String,
 }
 
+#[derive(Deserialize)]
+struct ImageBody {
+    #[serde(default)]
+    to: String,
+}
+
+#[derive(Serialize)]
+struct SettingsView {
+    #[serde(flatten)]
+    settings: Settings,
+    latest: String,
+    tags: Vec<String>,
+}
+
 pub async fn run() -> anyhow::Result<()> {
     let app = App::from_env().await;
     if app.client.is_some() {
@@ -288,14 +306,17 @@ fn router(app: App) -> Router {
         .route("/api/spaces/{name}/toggle", post(toggle_space))
         .route("/api/spaces/{name}/size", post(apply_size))
         .route("/api/spaces/{name}/size-request", post(request_size))
-        .route("/api/spaces/{name}/model", axum::routing::put(put_model))
+        .route("/api/spaces/{name}/model", put(put_model))
         .route("/api/spaces/{name}/models", get(list_space_models))
         .route("/api/spaces/{name}/models/probe", post(probe_space_models))
+        .route("/api/spaces/{name}/image", put(put_space_image))
         .route("/api/workers", get(list_workers).post(spin_worker))
         .route("/api/workers/{name}", delete(delete_worker))
         .route("/api/workers/{name}/toggle", post(toggle_worker))
         .route("/api/workers/{name}/replicas", post(set_worker_replicas))
         .route("/api/workers/{name}/size", post(apply_worker_size))
+        .route("/api/workers/{name}/image", put(put_worker_image))
+        .route("/api/updates/roll", post(roll_updates))
         .route("/api/size-requests/{id}/approve", post(approve_size))
         .route("/api/size-requests/{id}/deny", post(deny_size))
         .layer(middleware::from_fn_with_state(state.clone(), require_lan))
@@ -406,16 +427,61 @@ async fn list_spaces(State(app): State<Arc<App>>) -> Response {
 }
 
 async fn get_settings(State(app): State<Arc<App>>) -> Response {
-    match load_settings(&app).await {
+    match settings_view(&app).await {
         Ok(s) => Json(s).into_response(),
         Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
     }
 }
 
-async fn put_settings(State(app): State<Arc<App>>, Json(body): Json<Settings>) -> Response {
+async fn put_settings(State(app): State<Arc<App>>, Json(mut body): Json<Settings>) -> Response {
+    body.hermes = body.hermes.trim().to_string();
+    if body.hermes.is_empty() {
+        body.hermes = crate::hermes_image::default_hermes_channel();
+    }
+    if !hermes_channel_ok(&body.hermes) {
+        return fail(StatusCode::BAD_REQUEST, "invalid Hermes tag");
+    }
     match save_settings(&app, &body).await {
-        Ok(()) => Json(body).into_response(),
-        Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+        Ok(()) => match settings_view(&app).await {
+            Ok(s) => Json(s).into_response(),
+            Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+        },
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn put_space_image(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<ImageBody>,
+) -> Response {
+    match set_image(&app, &name, false, &body.to).await {
+        Ok(()) => match load_spaces(&app).await {
+            Ok(spaces) => spaces_ok(spaces),
+            Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+        },
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn put_worker_image(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    Json(body): Json<ImageBody>,
+) -> Response {
+    match set_image(&app, &name, true, &body.to).await {
+        Ok(()) => match load_workers(&app).await {
+            Ok(w) => Json(w).into_response(),
+            Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
+        },
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn roll_updates(State(app): State<Arc<App>>) -> Response {
+    match roll_images(&app).await {
+        Ok(spaces) => spaces_ok(spaces),
+        Err(err) => fail(status_for(&err), err),
     }
 }
 
@@ -496,6 +562,7 @@ fn status_for(err: &anyhow::Error) -> StatusCode {
     } else if m.contains("cannot delete")
         || m.contains("cannot stop")
         || m.contains("cannot patch")
+        || m.contains("cannot update")
         || m.contains("increases only")
         || m.contains("already")
         || m.contains("settings conflict")
@@ -512,6 +579,8 @@ fn status_for(err: &anyhow::Error) -> StatusCode {
         || m.contains("not applied")
     {
         StatusCode::BAD_REQUEST
+    } else if m.contains("Hub tags unavailable") {
+        StatusCode::SERVICE_UNAVAILABLE
     } else {
         StatusCode::BAD_GATEWAY
     }
@@ -985,6 +1054,12 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let (_, _, cname) = container_resources(&body);
     let mut v = serde_json::to_value(&body)?;
     stamp_size(&mut v, size, &tpl, &cname);
+    let tag = resolved_hermes_tag(&settings).await?;
+    stamp_hermes_image(
+        &mut v,
+        &cname,
+        &hermes_image_ref(&hermes_image(&body), &tag),
+    );
     body = serde_json::from_value(v)?;
     cm_api
         .create(
@@ -2350,10 +2425,16 @@ async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<Worke
             ann.insert(PROJECT_ANNOTATION.to_string(), json!(body.project.trim()));
         }
     }
+    let (_, _, cname) = container_resources(&body_sts);
     if let Some(tpl) = settings.templates.get(size).cloned() {
-        let (_, _, cname) = container_resources(&body_sts);
         stamp_size(&mut v, size, &tpl, &cname);
     }
+    let tag = resolved_hermes_tag(&settings).await?;
+    stamp_hermes_image(
+        &mut v,
+        &cname,
+        &hermes_image_ref(&hermes_image(&body_sts), &tag),
+    );
     let dest = body.replicas.unwrap_or(1);
     anyhow::ensure!((1..=8).contains(&dest), "replicas must be 1..=8");
     v["spec"]["replicas"] = json!(dest);
@@ -2603,6 +2684,26 @@ fn rfc3339_utc_secs(unix: u64) -> String {
     )
 }
 
+fn image_rollout_patch(cname: &str, image: &str, restarted_at: &str) -> Value {
+    json!({
+        "spec": {
+            "template": {
+                "metadata": {
+                    "annotations": {
+                        "kubectl.kubernetes.io/restartedAt": restarted_at
+                    }
+                },
+                "spec": {
+                    "containers": [{
+                        "name": cname,
+                        "image": image
+                    }]
+                }
+            }
+        }
+    })
+}
+
 fn oidc_rollout_patch(slug: &str, restarted_at: &str) -> Value {
     json!({
         "spec": {
@@ -2783,6 +2884,82 @@ fn space_ingress(namespace: &str, name: &str, host: &str) -> Value {
             }]
         }
     })
+}
+
+async fn settings_view(app: &App) -> anyhow::Result<SettingsView> {
+    let settings = load_settings(app).await?;
+    let catalog = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
+    Ok(SettingsView {
+        settings,
+        latest: catalog.latest,
+        tags: catalog.tags,
+    })
+}
+
+async fn resolved_hermes_tag(settings: &Settings) -> anyhow::Result<String> {
+    let catalog = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
+    resolve_hermes_tag(&settings.hermes, &catalog)
+}
+
+async fn set_image(app: &App, name: &str, worker: bool, to: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(name != SLICE0_NAME, "cannot update template");
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client, &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    anyhow::ensure!(is_worker_sts(&item) == worker, "{name} kind mismatch");
+    let settings = load_settings(app).await?;
+    let catalog = load_hermes_catalog(HERMES_FALLBACK_TAG).await;
+    let trimmed = to.trim();
+    let channel = if trimmed.is_empty() || trimmed == "latest" {
+        settings.hermes.as_str()
+    } else {
+        trimmed
+    };
+    let tag = resolve_hermes_tag(channel, &catalog)?;
+    if image_tag(&item) == tag {
+        return Ok(());
+    }
+    let current = hermes_image(&item);
+    let image = hermes_image_ref(&current, &tag);
+    let (_, _, cname) = container_resources(&item);
+    sts_api
+        .patch(
+            name,
+            &PatchParams::default(),
+            &Patch::Strategic(image_rollout_patch(&cname, &image, &rfc3339_utc_now())),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn roll_images(app: &App) -> anyhow::Result<Vec<SpaceView>> {
+    let spaces = load_spaces(app).await?;
+    let workers = load_workers(app).await?;
+    let settings = load_settings(app).await?;
+    let want = resolved_hermes_tag(&settings).await?;
+    let mut errs = Vec::new();
+    for s in &spaces {
+        if s.name == SLICE0_NAME || s.image == want {
+            continue;
+        }
+        if let Err(err) = set_image(app, &s.name, false, &want).await {
+            tracing::warn!(space = %s.name, error = %err, "image roll");
+            errs.push(format!("{}: {err}", s.name));
+        }
+    }
+    for w in &workers {
+        if w.image == want {
+            continue;
+        }
+        if let Err(err) = set_image(app, &w.name, true, &want).await {
+            tracing::warn!(worker = %w.name, error = %err, "image roll");
+            errs.push(format!("{}: {err}", w.name));
+        }
+    }
+    let spaces = load_spaces(app).await?;
+    anyhow::ensure!(errs.is_empty(), "image roll failed: {}", errs.join("; "));
+    Ok(spaces)
 }
 
 async fn set_size(
@@ -3440,6 +3617,23 @@ mod tests {
         );
         assert_eq!(rfc3339_utc_secs(0), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339_utc_secs(1_700_000_000), "2023-11-14T22:13:20Z");
+        let img = image_rollout_patch(
+            "hermes",
+            "docker.io/nousresearch/hermes-agent:v1.0.8",
+            "2026-12-21T18:00:00Z",
+        );
+        assert_eq!(
+            img["spec"]["template"]["spec"]["containers"][0]["image"],
+            "docker.io/nousresearch/hermes-agent:v1.0.8"
+        );
+        assert_eq!(
+            img["spec"]["template"]["spec"]["containers"][0]["name"],
+            "hermes"
+        );
+        assert_eq!(
+            img["spec"]["template"]["metadata"]["annotations"]["kubectl.kubernetes.io/restartedAt"],
+            "2026-12-21T18:00:00Z"
+        );
     }
 
     #[test]

@@ -49,8 +49,11 @@ pub struct SizeReq {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     pub templates: BTreeMap<String, SizeTpl>,
-    #[serde(rename = "sizeReqs")]
+    #[serde(rename = "sizeReqs", default)]
     pub size_reqs: Vec<SizeReq>,
+    /// `latest` or a concrete `vX.Y.Z`. Create stamps Hub stable unless this is a version.
+    #[serde(default = "crate::hermes_image::default_hermes_channel")]
+    pub hermes: String,
 }
 
 pub fn default_settings() -> Settings {
@@ -82,6 +85,7 @@ pub fn default_settings() -> Settings {
     Settings {
         templates,
         size_reqs: Vec::new(),
+        hermes: crate::hermes_image::default_hermes_channel(),
     }
 }
 
@@ -183,19 +187,23 @@ pub fn container_resources(sts: &StatefulSet) -> (String, String, String) {
     (cpu, mem, c.name.clone())
 }
 
-pub fn image_tag(sts: &StatefulSet) -> String {
+pub fn hermes_image(sts: &StatefulSet) -> String {
     let containers = sts
         .spec
         .as_ref()
         .and_then(|s| s.template.spec.as_ref())
         .map(|p| p.containers.as_slice())
         .unwrap_or(&[]);
-    let image = containers
+    containers
         .iter()
         .find(|c| c.name == "hermes")
         .or_else(|| containers.first())
         .map(|c| c.image.clone().unwrap_or_default())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+pub fn image_tag(sts: &StatefulSet) -> String {
+    let image = hermes_image(sts);
     image
         .rsplit(':')
         .next()
@@ -774,6 +782,12 @@ mod tests {
         assert!(size_fits(&s, "small"));
         assert!(size_fits(&s, "large"));
         assert!(!size_fits(&s, "xlarge"));
+        assert_eq!(s.hermes, "latest");
+        let old: Settings = serde_json::from_str(
+            r#"{"templates":{"small":{"cpu":"2","mem":"4Gi","disk":"20Gi"}},"sizeReqs":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.hermes, "latest");
         assert_eq!(requests_for("small"), ("1", "2Gi"));
         assert_eq!(requests_for("large"), ("1", "2Gi"));
         assert!(disk_expands("10Gi", "20Gi"));
