@@ -966,16 +966,6 @@ function startSso() {
     if (signedIn && afterSnap._done) finishAuthed();
   }, 300);
 }
-function ssoFramedIdp() {
-  const f = document.getElementById("sso-bg");
-  if (!f || signin._frameFailed) return false;
-  try {
-    void f.contentWindow.location.href;
-    return false;
-  } catch (_) {
-    return true;
-  }
-}
 function finishAuthed() {
   if (finishAuthed._done) return;
   finishAuthed._done = true;
@@ -988,12 +978,7 @@ function afterSnap() {
   afterSnap._done = true;
   clearTimeout(signin._t);
   if (signedIn) { finishAuthed(); return; }
-  if (!ssoFramedIdp()) {
-    location.href = "/auth/login";
-    return;
-  }
-  const gate = document.getElementById("gate");
-  if (gate) gate.classList.add("reveal");
+  location.href = "/auth/login";
 }
 function signin() {
   const gate = document.getElementById("gate");

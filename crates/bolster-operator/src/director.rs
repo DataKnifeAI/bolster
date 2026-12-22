@@ -1149,7 +1149,7 @@ async fn create_space(app: &App, owner: &str) -> anyhow::Result<Vec<SpaceView>> 
         .ok_or_else(|| anyhow::anyhow!("{GATEWAY_CONFIG_CM} missing config.yaml"))?;
     let agent = app.agent(&name);
     let public_url = space_public_url(agent);
-    let mut yaml = space_config_yaml(src, &public_url);
+    let mut yaml = strip_cloned_model(&space_config_yaml(src, &public_url));
     yaml = maybe_pin_oauth(app, agent, &public_url, yaml, owner).await;
     let cm_name = space_config_name(&name);
     let settings = load_settings(app).await?;
@@ -2544,7 +2544,7 @@ async fn create_worker(app: &App, body: &WorkerBody) -> anyhow::Result<Vec<Worke
         .and_then(|d| d.get("config.yaml"))
         .ok_or_else(|| anyhow::anyhow!("{GATEWAY_CONFIG_CM} missing config.yaml"))?;
     let public_url = format!("http://{name}.{}.svc:9120", app.namespace);
-    let mut yaml = space_config_yaml(src, &public_url);
+    let mut yaml = strip_cloned_model(&space_config_yaml(src, &public_url));
     if !body.model.trim().is_empty() {
         yaml = set_model_default(&yaml, body.model.trim())?;
     }
@@ -2892,8 +2892,62 @@ fn oidc_rollout_patch(slug: &str, restarted_at: &str) -> Value {
     })
 }
 
+/// Drop Slice 0 SuperGrok so a new owner attaches their own model.
+fn strip_cloned_model(src: &str) -> String {
+    skip_key_at_indent(src, "model:", mapping_indent(src))
+}
+
 /// Hash `public_url`; drop leftover Slice 0 Authentik, then pin this space's client.
 fn space_config_yaml(src: &str, public_url: &str) -> String {
+    skip_key_block(&rewrite_public_url(src, public_url), "oauth:")
+}
+
+fn rewrite_public_url(src: &str, public_url: &str) -> String {
+    let mut out = String::new();
+    for line in src.lines() {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if trimmed.starts_with("public_url:") {
+            out.push_str(&" ".repeat(indent));
+            out.push_str("public_url: ");
+            out.push_str(public_url);
+            out.push('\n');
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn mapping_indent(src: &str) -> usize {
+    src.lines()
+        .filter_map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return None;
+            }
+            Some(line.len() - trimmed.len())
+        })
+        .min()
+        .unwrap_or(0)
+}
+
+fn is_yaml_key(trimmed: &str, key: &str) -> bool {
+    trimmed == key || trimmed.starts_with(key)
+}
+
+/// Drop `key` at every indent (dashboard.oauth is nested).
+fn skip_key_block(src: &str, key: &str) -> String {
+    skip_key(src, key, None)
+}
+
+/// Drop `key` only at overlay mapping indent (webapp/model/browser).
+fn skip_key_at_indent(src: &str, key: &str, at: usize) -> String {
+    skip_key(src, key, Some(at))
+}
+
+fn skip_key(src: &str, key: &str, only_indent: Option<usize>) -> String {
     let mut out = String::new();
     let mut skip_until: Option<usize> = None;
     for line in src.lines() {
@@ -2909,15 +2963,9 @@ fn space_config_yaml(src: &str, public_url: &str) -> String {
         }
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
-        if trimmed == "oauth:" || trimmed.starts_with("oauth:") {
+        let indent_ok = only_indent.is_none_or(|at| indent == at);
+        if indent_ok && is_yaml_key(trimmed, key) {
             skip_until = Some(indent);
-            continue;
-        }
-        if trimmed.starts_with("public_url:") {
-            out.push_str(&" ".repeat(indent));
-            out.push_str("public_url: ");
-            out.push_str(public_url);
-            out.push('\n');
             continue;
         }
         out.push_str(line);
@@ -3817,6 +3865,47 @@ mod tests {
         let cm = space_config_cm("hermes", "space-1", &out);
         assert_eq!(cm["metadata"]["name"], "space-1-config");
         assert_eq!(cm["metadata"]["labels"][SPACE_LABEL], "space-1");
+    }
+
+    #[test]
+    fn extra_space_create_drops_slice0_model_subscription() {
+        let src = include_str!("../../../deploy/nprd-apps/configmap.yaml");
+        let yaml = src
+            .split_once("config.yaml: |")
+            .expect("overlay config.yaml")
+            .1;
+        assert!(yaml.contains("provider: xai-oauth"));
+        let out = strip_cloned_model(&space_config_yaml(
+            yaml,
+            "https://abcde.hermes.dataknife.net",
+        ));
+        assert!(!out.lines().any(|l| l.trim_start().starts_with("model:")));
+        assert!(!out.contains("provider: xai-oauth"));
+        assert!(!out.contains("grok-4.6"));
+        assert!(!out.contains("cli-chat-proxy.grok.com"));
+        assert!(!out.contains("oauth:"));
+        assert!(out.contains("public_url: https://abcde.hermes.dataknife.net"));
+    }
+
+    #[test]
+    fn strip_cloned_model_keeps_nested_model_key() {
+        let src = concat!(
+            "    webapp:\n",
+            "      public_url: https://x\n",
+            "    dashboard:\n",
+            "      model:\n",
+            "        nested: keep-me\n",
+            "    model:\n",
+            "      provider: xai-oauth\n",
+        );
+        let out = strip_cloned_model(src);
+        assert!(out.contains("nested: keep-me"));
+        assert!(out.contains("webapp:"));
+        assert!(!out.contains("xai-oauth"));
+        assert_eq!(
+            out.lines().filter(|l| l.trim_start() == "model:").count(),
+            1
+        );
     }
 
     #[test]

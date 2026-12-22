@@ -178,6 +178,9 @@ mod tests {
         assert!(HTML.contains("function afterSnap"));
         assert!(HTML.contains("startSso();"));
         assert!(HTML.contains("f.src = \"/auth/login\""));
+        assert!(HTML.contains("if (signedIn) { finishAuthed(); return; }"));
+        assert!(HTML.contains("location.href = \"/auth/login\""));
+        assert!(!HTML.contains("function ssoFramedIdp"));
         assert!(!HTML.contains("let signedIn = true;"));
         assert!(!HTML.contains("const me = \"lee\";"));
     }
