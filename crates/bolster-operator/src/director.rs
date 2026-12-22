@@ -3670,6 +3670,10 @@ mod tests {
         assert!(HTML.contains("/assets/hermes-girl-snap.mp4"));
         assert!(HTML.contains("/api/me"));
         assert!(HTML.contains("/auth/login"));
+        assert!(HTML.contains("function startSso"));
+        assert!(HTML.contains("function afterSnap"));
+        assert!(HTML.contains("startSso();"));
+        assert!(HTML.contains("f.src = \"/auth/login\""));
         assert!(HTML.contains("html:not(.authed)"));
         assert!(!HTML.contains("let signedIn = true;"));
         assert!(!HTML.contains("const me = \"lee\";"));

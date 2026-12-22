@@ -499,6 +499,12 @@
   }
   .gate-mascot video, .gate-mascot img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .gate.playing .gate-kicker, .gate.playing h1, .gate.playing .btn { opacity: 0; pointer-events: none; }
+  .gate.reveal { opacity: 0; pointer-events: none; transition: opacity .45s ease; }
+  .sso-bg {
+    position: fixed; inset: 0; z-index: 29; display: none; border: 0;
+    width: 100%; height: 100%; background: var(--background);
+  }
+  .sso-bg.on { display: block; }
 </style>
 </head>
 <body>
@@ -514,6 +520,7 @@
     <button type="button" class="btn primary" data-signin="1">Sign in</button>
   </div>
 </div>
+<iframe class="sso-bg" id="sso-bg" title="Sign in" aria-hidden="true"></iframe>
 <div class="app">
   <aside>
     <div class="brand" aria-label="Bolster director">
@@ -933,19 +940,76 @@ async function loadMe() {
 function logout() {
   location.href = "/auth/logout";
 }
+function hideSso() {
+  clearInterval(signin._poll);
+  clearTimeout(signin._t);
+  const f = document.getElementById("sso-bg");
+  if (f) {
+    f.classList.remove("on");
+    f.removeAttribute("src");
+    f.setAttribute("aria-hidden", "true");
+  }
+}
+function startSso() {
+  const f = document.getElementById("sso-bg");
+  signin._frameFailed = false;
+  if (f) {
+    f.classList.add("on");
+    f.setAttribute("aria-hidden", "false");
+    f.onload = null;
+    f.onerror = () => { signin._frameFailed = true; };
+    f.src = "/auth/login";
+  }
+  clearInterval(signin._poll);
+  signin._poll = setInterval(async () => {
+    await loadMe();
+    if (signedIn && afterSnap._done) finishAuthed();
+  }, 300);
+}
+function ssoFramedIdp() {
+  const f = document.getElementById("sso-bg");
+  if (!f || signin._frameFailed) return false;
+  try {
+    void f.contentWindow.location.href;
+    return false;
+  } catch (_) {
+    return true;
+  }
+}
+function finishAuthed() {
+  if (finishAuthed._done) return;
+  finishAuthed._done = true;
+  hideSso();
+  applySessionChrome();
+  loadSpaces().then(() => { render(); showTab("spaces"); armSpacesPoll(); }).catch(() => toast("sign in failed"));
+}
+function afterSnap() {
+  if (afterSnap._done) return;
+  afterSnap._done = true;
+  clearTimeout(signin._t);
+  if (signedIn) { finishAuthed(); return; }
+  if (!ssoFramedIdp()) {
+    location.href = "/auth/login";
+    return;
+  }
+  const gate = document.getElementById("gate");
+  if (gate) gate.classList.add("reveal");
+}
 function signin() {
   const gate = document.getElementById("gate");
   const v = document.getElementById("gate-vid");
   const btn = document.querySelector("#gate [data-signin]");
   if (btn) btn.disabled = true;
+  afterSnap._done = false;
+  finishAuthed._done = false;
+  startSso();
   if (gate) gate.classList.add("playing");
-  const go = () => { location.href = "/auth/login"; };
-  if (!v) { go(); return; }
+  if (!v) { afterSnap(); return; }
   v.loop = false;
-  v.onended = go;
+  v.onended = afterSnap;
   v.src = "/assets/hermes-girl-snap.mp4";
-  v.play().catch(go);
-  setTimeout(go, 7500);
+  v.play().catch(afterSnap);
+  signin._t = setTimeout(afterSnap, 7500);
 }
 function resolvedTheme() {
   if (themePref === "light" || themePref === "dark") return themePref;
