@@ -69,6 +69,7 @@ pub(super) async fn auth_login(State(app): State<Arc<App>>) -> Response {
         ("client_id", DIRECTOR_CLIENT_ID),
         ("redirect_uri", &redirect_uri),
         ("scope", "openid profile"),
+        ("prompt", "login"),
         ("state", &state),
         ("code_challenge", &challenge),
         ("code_challenge_method", "S256"),
@@ -268,5 +269,6 @@ mod tests {
         let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/director_sso.rs"));
         assert!(src.contains("user_in_group"));
         assert!(src.contains("clear_cookie(PKCE_COOKIE)"));
+        assert!(src.contains("(\"prompt\", \"login\")"));
     }
 }
