@@ -2196,7 +2196,10 @@ fn stats_sidecar_should_patch(
 }
 
 fn stats_image_for_rollout<'a>(item: &StatefulSet, discovered: &'a str) -> Option<&'a str> {
-    if sts_has_data_volume(item) && usable_stats_image(discovered) {
+    if sts_has_data_volume(item)
+        && sts_stats_image(item).is_some()
+        && usable_stats_image(discovered)
+    {
         Some(discovered)
     } else {
         None
@@ -4243,10 +4246,14 @@ mod tests {
         );
         let img = "harbor.dataknife.net/library/bolster-operator:e1263aec";
         assert_eq!(stats_image_for_rollout(&no_data, img), None);
-        assert_eq!(stats_image_for_rollout(&with_data, img), Some(img));
+        assert_eq!(stats_image_for_rollout(&with_data, img), None);
+        let mut v = serde_json::to_value(&with_data).unwrap();
+        inject_stats_sidecar(&mut v, img);
+        let with_stats: StatefulSet = serde_json::from_value(v).unwrap();
+        assert_eq!(stats_image_for_rollout(&with_stats, img), Some(img));
         assert_eq!(
             stats_image_for_rollout(
-                &with_data,
+                &with_stats,
                 "harbor.dataknife.net/library/bolster-operator:latest"
             ),
             None
