@@ -3782,7 +3782,7 @@ mod tests {
         assert!(HTML.contains("Waiting for /models"));
         assert!(HTML.contains("u.cpuHist || []"));
         assert!(HTML.contains("obj.diskCap || t.disk"));
-        assert!(HTML.contains("<td>${displayName(s)}</td>"));
+        assert!(HTML.contains("data-audit=\"${esc(x.name)}\""));
         assert!(HTML.contains("\"Hermes \" + h"));
         assert!(!HTML.contains("Hermes - "));
         assert!(HTML.contains("SPACE_STEPS"));
