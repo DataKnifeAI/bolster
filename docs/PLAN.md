@@ -79,7 +79,7 @@ SSO).
 - [x] Operator Certificate `*.hermes.dataknife.net` (Let's Encrypt DNS-01)
 - [x] Director HTTP at `https://bolster.dataknife.net` (operator-owned Ingress)
 - [x] List live STS; request / toggle / delete / size against cluster (1-user)
-- [ ] Director Authentik app (group-gated)
+- [x] Director Authentik app (group-gated; operator-owned slug `bolster`, PKCE session)
 - [x] Request space clones STS + hash Ingress + `{name}-config` (1-user `lee`)
 - [x] Overlay Slice 0 STS is clone template (`replicas: 0`); no apex Ingress
 - [x] Request space / extra-space reconcile ensures Authentik OIDC (`hermes-<hash>`) and writes `dashboard.oauth.self_hosted` (1-user `lee`; no Agent CR)

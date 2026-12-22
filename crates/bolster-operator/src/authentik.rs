@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use bolster_crd::{
     adopt_oidc_slug, occupancy_from_slugs, oidc_backend_slug, oidc_backend_slug_legacy,
-    space_display_name, AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired, SPACE_HASH_HEX_LEN,
+    space_display_name, AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired, DIRECTOR_PUBLIC_HOST,
+    SPACE_HASH_HEX_LEN,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,8 @@ pub enum Error {
     NotFound(&'static str),
     #[error("authentik user {0} does not exist (operator does not create users)")]
     MissingUser(String),
+    #[error("authentik group {0} does not exist (operator does not create groups)")]
+    MissingGroup(String),
     #[error(transparent)]
     AuthSpec(#[from] bolster_crd::AuthSpecError),
     #[error(transparent)]
@@ -65,6 +68,7 @@ pub struct Ensured {
     pub patched_provider: bool,
     pub created_application: bool,
     pub bound_users: Vec<String>,
+    pub bound_groups: Vec<String>,
 }
 
 impl Ensured {
@@ -128,6 +132,9 @@ impl Client {
         let bound_users = self
             .ensure_user_bindings(&application_pk, &desired.allowed_users)
             .await?;
+        let bound_groups = self
+            .ensure_group_bindings(&application_pk, &desired.allowed_groups)
+            .await?;
 
         Ok(Ensured {
             provider_pk,
@@ -137,6 +144,7 @@ impl Client {
             patched_provider,
             created_application,
             bound_users,
+            bound_groups,
         })
     }
 
@@ -310,6 +318,71 @@ impl Client {
             bound.push(username.clone());
         }
         Ok(bound)
+    }
+
+    async fn ensure_group_bindings(
+        &self,
+        application_pk: &str,
+        groups: &[String],
+    ) -> Result<Vec<String>, Error> {
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let existing: List<Binding> = self
+            .json(
+                reqwest::Method::GET,
+                &format!("/api/v3/policies/bindings/?target={application_pk}&page_size=100"),
+                None,
+            )
+            .await?;
+        let mut bound = Vec::new();
+        for name in groups {
+            let group = self
+                .find_group(name)
+                .await?
+                .ok_or_else(|| Error::MissingGroup(name.clone()))?;
+            let already = existing
+                .results
+                .iter()
+                .any(|b| b.group.as_ref() == Some(&group.pk) && b.enabled);
+            if already {
+                bound.push(name.clone());
+                continue;
+            }
+            let body = json!({
+                "group": group.pk,
+                "target": application_pk,
+                "order": 0,
+                "timeout": 30,
+                "enabled": true,
+                "negate": false,
+                "failure_result": false,
+            });
+            let _: Value = self
+                .json(
+                    reqwest::Method::POST,
+                    "/api/v3/policies/bindings/",
+                    Some(&body),
+                )
+                .await?;
+            tracing::info!(group = %name, "bound Authentik group to application");
+            bound.push(name.clone());
+        }
+        Ok(bound)
+    }
+
+    async fn find_group(&self, name: &str) -> Result<Option<Group>, Error> {
+        let list: List<Group> = self
+            .json(
+                reqwest::Method::GET,
+                &format!(
+                    "/api/v3/core/groups/?name={}&page_size=20",
+                    urlencoding_lite(name)
+                ),
+                None,
+            )
+            .await?;
+        Ok(list.results.into_iter().find(|g| g.name == name))
     }
 
     async fn find_provider(&self, client_id: &str) -> Result<Option<Provider>, Error> {
@@ -594,8 +667,16 @@ struct User {
 struct Binding {
     #[serde(default)]
     user: Option<i32>,
+    #[serde(default)]
+    group: Option<Value>,
     #[serde(default = "default_true")]
     enabled: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Group {
+    pk: Value,
+    name: String,
 }
 
 fn default_true() -> bool {
@@ -637,6 +718,30 @@ fn truncate_body(raw: &str) -> String {
 
 fn urlencoding_lite(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+pub const DIRECTOR_APP_SLUG: &str = "bolster";
+pub const DIRECTOR_CLIENT_ID: &str = "bolster-webapp";
+
+pub fn director_desired(group: &str) -> Result<OidcDesired, Error> {
+    let group = group.trim();
+    if group.is_empty() {
+        return Err(Error::MissingEnv("BOLSTER_DIRECTOR_GROUP"));
+    }
+    Ok(OidcDesired {
+        application_name: "Bolster".into(),
+        application_slug: DIRECTOR_APP_SLUG.into(),
+        client_id: DIRECTOR_CLIENT_ID.into(),
+        redirect_uri: format!("https://{DIRECTOR_PUBLIC_HOST}/auth/callback"),
+        allowed_users: Vec::new(),
+        allowed_groups: vec![group.to_string()],
+    })
+}
+
+/// Operator-owned director SSO app. Group-gated. Does not create users or groups.
+pub async fn ensure_director(group: &str) -> Result<Ensured, Error> {
+    let client = Client::from_env()?;
+    client.ensure(&director_desired(group)?).await
 }
 
 /// Director Request space / extra-space reconcile. Env token, no secrets on argv.
@@ -1307,5 +1412,21 @@ mod tests {
 
         let client = Client::new(server.uri(), "token").unwrap();
         client.drop_space_oidc(SPACE).await.unwrap();
+    }
+
+    #[test]
+    fn director_desired_is_group_gated() {
+        let d = director_desired("dataknife").unwrap();
+        assert_eq!(d.application_name, "Bolster");
+        assert_eq!(d.application_slug, DIRECTOR_APP_SLUG);
+        assert_eq!(d.client_id, DIRECTOR_CLIENT_ID);
+        assert_eq!(
+            d.redirect_uri,
+            "https://bolster.dataknife.net/auth/callback"
+        );
+        assert!(d.allowed_users.is_empty());
+        assert_eq!(d.allowed_groups, vec!["dataknife".to_string()]);
+        assert!(director_desired("").is_err());
+        assert!(director_desired("  ").is_err());
     }
 }
