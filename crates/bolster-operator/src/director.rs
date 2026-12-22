@@ -2766,10 +2766,7 @@ async fn pin_space_oidc(app: &App, name: &str) -> anyhow::Result<()> {
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
     let agent = app.agent(name);
-    if src.contains("provider: self-hosted")
-        && src.contains("application/o/hermes-")
-        && !src.contains("application/o/hermes-webapp/")
-    {
+    if space_oidc_is_current(&src) {
         return Ok(());
     }
     let public_url = space_public_url(agent);
@@ -2933,7 +2930,7 @@ fn space_config_yaml(src: &str, public_url: &str) -> String {
 /// `dashboard:`, at whatever indent that mapping uses.
 fn inject_self_hosted_oauth(yaml: &str, oauth: &crate::authentik::DashboardOauth) -> String {
     if yaml.contains(&format!("client_id: {}", oauth.client_id)) {
-        return yaml.to_string();
+        return upsert_self_hosted_scopes(yaml, oauth);
     }
     let mut lines: Vec<&str> = yaml.lines().collect();
     let Some(dash_i) = lines
@@ -2967,6 +2964,42 @@ fn inject_self_hosted_oauth(yaml: &str, oauth: &crate::authentik::DashboardOauth
         out.push('\n');
     }
     out
+}
+
+fn upsert_self_hosted_scopes(yaml: &str, oauth: &crate::authentik::DashboardOauth) -> String {
+    let wanted = format!("scopes: \"{}\"", oauth.scopes.join(" "));
+    let needle = format!("client_id: {}", oauth.client_id);
+    let mut lines: Vec<String> = yaml.lines().map(str::to_string).collect();
+    let Some(id_i) = lines.iter().position(|l| l.contains(&needle)) else {
+        return yaml.to_string();
+    };
+    let from = id_i.saturating_sub(6);
+    let to = (id_i + 8).min(lines.len());
+    let Some(rel) = lines[from..to]
+        .iter()
+        .position(|l| l.trim_start().starts_with("scopes:"))
+    else {
+        return yaml.to_string();
+    };
+    let idx = from + rel;
+    let indent = lines[idx].len() - lines[idx].trim_start().len();
+    let replacement = format!("{}{wanted}", " ".repeat(indent));
+    if lines[idx] == replacement {
+        return yaml.to_string();
+    }
+    lines[idx] = replacement;
+    let mut out = lines.join("\n");
+    if yaml.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn space_oidc_is_current(src: &str) -> bool {
+    src.contains("provider: self-hosted")
+        && src.contains("application/o/hermes-")
+        && !src.contains("application/o/hermes-webapp/")
+        && src.contains("offline_access")
 }
 
 async fn maybe_pin_oauth(
@@ -3774,6 +3807,7 @@ mod tests {
             .split_once("config.yaml: |")
             .expect("overlay config.yaml")
             .1;
+        assert!(src.contains("offline_access"));
         let out = space_config_yaml(yaml, "https://abcde.hermes.dataknife.net");
         assert!(out.contains("public_url: https://abcde.hermes.dataknife.net"));
         assert!(!out.contains("public_url: https://hermes.dataknife.net"));
@@ -3796,13 +3830,19 @@ mod tests {
         let oauth = crate::authentik::DashboardOauth {
             issuer: "https://idp.example.test/application/o/hermes-abcde/".into(),
             client_id: "hermes-abcde-webapp".into(),
-            scopes: vec!["openid".into(), "profile".into(), "email".into()],
+            scopes: vec![
+                "openid".into(),
+                "profile".into(),
+                "email".into(),
+                "offline_access".into(),
+            ],
         };
         let out = inject_self_hosted_oauth(&stripped, &oauth);
         assert!(out.contains("public_url: https://abcde.hermes.dataknife.net"));
         assert!(out.contains("issuer: https://idp.example.test/application/o/hermes-abcde/"));
         assert!(out.contains("client_id: hermes-abcde-webapp"));
         assert!(out.contains("provider: self-hosted"));
+        assert!(out.contains("offline_access"));
         assert!(!out.contains("client_id: hermes-webapp"));
         assert!(!out.contains("https://hermes.dataknife.net"));
         assert!(!out.to_ascii_lowercase().contains("friday"));
@@ -3826,6 +3866,15 @@ mod tests {
         assert!(pinned.contains("api_server:\n  enabled: false"));
         assert!(!pinned.contains("api_server:\n  oauth:"));
         assert_eq!(pinned.matches("oauth:").count(), 1);
+        let stale = "webapp:\n  public_url: https://abcde.hermes.dataknife.net\ndashboard:\n  trusted_proxies:\n    - 10.42.0.0/16\n  oauth:\n    provider: self-hosted\n    self_hosted:\n      issuer: https://idp.example.test/application/o/hermes-abcde/\n      client_id: hermes-abcde-webapp\n      scopes: \"openid profile email\"\napi_server:\n  enabled: false\n";
+        assert!(!space_oidc_is_current(stale));
+        let refreshed = inject_self_hosted_oauth(stale, &oauth);
+        assert!(refreshed.contains("offline_access"));
+        assert_eq!(refreshed.matches("oauth:").count(), 1);
+        assert!(space_oidc_is_current(&refreshed));
+        assert!(!space_oidc_is_current(
+            "application/o/hermes-webapp/\nscopes: \"openid profile email offline_access\"\n"
+        ));
         let roll = oidc_rollout_patch("hermes-abcde", "2026-12-19T18:32:30Z");
         assert_eq!(
             roll["spec"]["template"]["metadata"]["annotations"]["bolster.dataknife.ai/oidc"],

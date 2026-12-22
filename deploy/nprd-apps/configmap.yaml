@@ -23,7 +23,7 @@ data:
         self_hosted:
           issuer: https://auth.dataknife.net/application/o/hermes/
           client_id: hermes-webapp
-          scopes: "openid profile email"
+          scopes: "openid profile email offline_access"
     api_server:
       enabled: false
     model:

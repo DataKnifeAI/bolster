@@ -30,7 +30,18 @@ const SCOPE_MANAGED: &[&str] = &[
     "goauthentik.io/providers/oauth2/scope-openid",
     "goauthentik.io/providers/oauth2/scope-profile",
     "goauthentik.io/providers/oauth2/scope-email",
+    "goauthentik.io/providers/oauth2/scope-offline_access",
 ];
+
+const DASHBOARD_OAUTH_SCOPES: &[&str] = &["openid", "profile", "email", "offline_access"];
+
+fn mappings_need_patch(existing: &[String], wanted: &[String]) -> bool {
+    let mut have = existing.to_vec();
+    let mut need = wanted.to_vec();
+    have.sort();
+    need.sort();
+    have != need
+}
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -78,7 +89,10 @@ impl Ensured {
         DashboardOauth {
             issuer: format!("{base}/application/o/{}/", self.application_slug),
             client_id: self.client_id.clone(),
-            scopes: vec!["openid".into(), "profile".into(), "email".into()],
+            scopes: DASHBOARD_OAUTH_SCOPES
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
         }
     }
 }
@@ -182,7 +196,8 @@ impl Client {
                     .iter()
                     .any(|g| g == GRANT_AUTHORIZATION_CODE)
                 || existing.client_type != CLIENT_TYPE_PUBLIC
-                || !redirect_has(&existing.redirect_uris, &desired.redirect_uri);
+                || !redirect_has(&existing.redirect_uris, &desired.redirect_uri)
+                || mappings_need_patch(&existing.property_mappings, mappings);
             if needs_patch {
                 let body = json!({
                     "name": name,
@@ -683,6 +698,8 @@ struct Provider {
     grant_types: Vec<String>,
     #[serde(default)]
     redirect_uris: Vec<RedirectUri>,
+    #[serde(default)]
+    property_mappings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -981,6 +998,33 @@ mod tests {
     }
 
     #[test]
+    fn dashboard_oauth_includes_offline_access() {
+        let ensured = Ensured {
+            provider_pk: 1,
+            application_slug: "hermes-abcde".into(),
+            client_id: "hermes-abcde-webapp".into(),
+            created_provider: false,
+            patched_provider: false,
+            created_application: false,
+            bound_users: vec![],
+            bound_groups: vec![],
+        };
+        assert_eq!(
+            ensured.dashboard_oauth("https://idp.example.test").scopes,
+            ["openid", "profile", "email", "offline_access"]
+        );
+    }
+
+    #[test]
+    fn mappings_need_patch_when_offline_access_missing() {
+        let three = ["map-openid", "map-profile", "map-email"].map(str::to_string);
+        let four = ["map-openid", "map-profile", "map-email", "map-offline"].map(str::to_string);
+        assert!(mappings_need_patch(&three, &four));
+        assert!(!mappings_need_patch(&four, &four));
+        assert!(mappings_need_patch(&[], &four));
+    }
+
+    #[test]
     fn missing_identity_env_is_an_error() {
         assert!(matches!(
             super::required_env_value("BOLSTER_CLUSTER", ""),
@@ -1024,7 +1068,8 @@ mod tests {
             .respond_with(list(json!([
                 { "pk": "map-openid", "managed": "goauthentik.io/providers/oauth2/scope-openid" },
                 { "pk": "map-profile", "managed": "goauthentik.io/providers/oauth2/scope-profile" },
-                { "pk": "map-email", "managed": "goauthentik.io/providers/oauth2/scope-email" }
+                { "pk": "map-email", "managed": "goauthentik.io/providers/oauth2/scope-email" },
+                { "pk": "map-offline", "managed": "goauthentik.io/providers/oauth2/scope-offline_access" }
             ])))
             .mount(server)
             .await;
@@ -1259,6 +1304,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn patches_provider_missing_offline_access_mapping() {
+        let server = MockServer::start().await;
+        stub_lookups(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(list(json!([{
+                "pk": 7,
+                "name": "Hermes db121",
+                "client_id": "hermes-db121-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"],
+                "property_mappings": ["map-openid", "map-profile", "map-email"],
+                "redirect_uris": [{
+                    "matching_mode": "strict",
+                    "url": "https://hermes.dataknife.net/auth/callback",
+                    "redirect_uri_type": "authorization"
+                }]
+            }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/applications/hermes-db121/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": "app-uuid",
+                "name": "Hermes db121",
+                "slug": "hermes-db121",
+                "provider": 7,
+                "policy_engine_mode": "any"
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/policies/bindings/"))
+            .respond_with(list(json!([{ "user": 3, "enabled": true }])))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("PATCH"))
+            .and(path("/api/v3/providers/oauth2/7/"))
+            .and(body_partial_json(json!({
+                "property_mappings": ["map-openid", "map-profile", "map-email", "map-offline"]
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": 7,
+                "client_id": "hermes-db121-webapp",
+                "client_type": "public",
+                "grant_types": ["authorization_code", "refresh_token"]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let ensured = client.ensure(&desired()).await.unwrap();
+        assert!(!ensured.created_provider);
+        assert!(ensured.patched_provider);
+    }
+
+    #[tokio::test]
     async fn missing_user_is_an_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1279,7 +1384,8 @@ mod tests {
             .respond_with(list(json!([
                 { "pk": "map-openid", "managed": "goauthentik.io/providers/oauth2/scope-openid" },
                 { "pk": "map-profile", "managed": "goauthentik.io/providers/oauth2/scope-profile" },
-                { "pk": "map-email", "managed": "goauthentik.io/providers/oauth2/scope-email" }
+                { "pk": "map-email", "managed": "goauthentik.io/providers/oauth2/scope-email" },
+                { "pk": "map-offline", "managed": "goauthentik.io/providers/oauth2/scope-offline_access" }
             ])))
             .mount(&server)
             .await;
@@ -1298,6 +1404,7 @@ mod tests {
                 "client_id": "hermes-db121-webapp",
                 "client_type": "public",
                 "grant_types": ["authorization_code", "refresh_token"],
+                "property_mappings": ["map-openid", "map-profile", "map-email", "map-offline"],
                 "redirect_uris": [{
                     "matching_mode": "strict",
                     "url": "https://hermes.dataknife.net/auth/callback",
