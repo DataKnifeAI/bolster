@@ -476,9 +476,44 @@
     .row { width: auto; min-width: 140px; margin: 0; flex: none; }
     .toast { left: 16px; }
   }
+
+  html:not(.authed) .nav-group.admin { display: none; }
+  html:not(.authed) .app { visibility: hidden; }
+  html:not(.admin) .nav-group.admin { display: none; }
+  .nav-group.admin[hidden] { display: none; }
+  .gate {
+    position: fixed; inset: 0; z-index: 30;
+    display: none; place-items: center; padding: 24px;
+    background: var(--background);
+  }
+  html:not(.authed) .gate { display: grid; }
+  .gate-inner { display: grid; justify-items: center; gap: 14px; text-align: center; max-width: 420px; }
+  .gate-kicker { margin: 0; font: 600 11px/1 var(--sans); letter-spacing: 0.22em; color: var(--muted); }
+  .gate h1 {
+    margin: 0; font-family: var(--display); font-weight: 400; font-size: 42px;
+    letter-spacing: 0.08em; text-transform: uppercase; color: var(--foreground);
+  }
+  .gate-mascot {
+    width: min(360px, 78vw); aspect-ratio: 1; overflow: hidden;
+    border-radius: 18px; background: #0A1A42;
+  }
+  .gate-mascot video, .gate-mascot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .gate.playing .gate-kicker, .gate.playing h1, .gate.playing .btn { opacity: 0; pointer-events: none; }
 </style>
 </head>
 <body>
+<div class="gate" id="gate">
+  <div class="gate-inner">
+    <p class="gate-kicker">BOLSTER</p>
+    <h1>Unleash Hermes</h1>
+    <div class="gate-mascot">
+      <video id="gate-vid" autoplay loop muted playsinline poster="/assets/hermes-girl-bench.jpg">
+        <source src="/assets/hermes-girl-bench.mp4" type="video/mp4">
+      </video>
+    </div>
+    <button type="button" class="btn primary" data-signin="1">Sign in</button>
+  </div>
+</div>
 <div class="app">
   <aside>
     <div class="brand" aria-label="Bolster director">
@@ -506,7 +541,7 @@
         Models
       </button>
       </div>
-      <div class="nav-group">
+      <div class="nav-group admin">
       <div class="sec">ADMIN</div>
       <button type="button" data-tab="audit">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
@@ -682,7 +717,7 @@ function hydrateWorker(w) {
   return applyUpdating(blankWorker(w));
 }
 async function apiJson(path, opt) {
-  const r = await fetch(path, opt);
+  const r = await fetch(path, Object.assign({ credentials: "same-origin" }, opt || {}));
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || r.status);
   return data;
@@ -724,15 +759,16 @@ function spaceSub(x) {
   return "";
 }
 async function loadWorkers() {
+  if (!isAdmin) { workers = []; selectedWorker = ""; return; }
   try {
-    const wr = await fetch("/api/workers");
+    const wr = await fetch("/api/workers", { credentials: "same-origin" });
     if (!wr.ok) throw new Error(wr.status);
     applyWorkers(await wr.json());
   } catch (_) { workers = []; selectedWorker = ""; }
 }
 async function loadSpaces() {
   try {
-    const r = await fetch("/api/spaces");
+    const r = await fetch("/api/spaces", { credentials: "same-origin" });
     if (!r.ok) throw new Error(r.status);
     applySpaces(await r.json());
   } catch (e) {
@@ -750,7 +786,7 @@ let auditFilter = "all";
 let auditTplOpen = false;
 let auditPick = "";
 let oauthTimer = 0;
-let signedIn = true;
+let signedIn = false;
 let createBusy = false;
 function spaceCreating() {
   return spaces.some(s => s.kind !== "template" && s.phase === "provisioning");
@@ -774,7 +810,8 @@ function armSpacesPoll() {
   }, ms);
 }
 
-const me = "lee";
+let me = "";
+let isAdmin = false;
 let themePref = localStorage.getItem("director-theme-pref") || "auto";
 function $(id) { return document.getElementById(id); }
 function esc(s) {
@@ -830,7 +867,7 @@ function queryCatalog(s) {
   if (!s || !s.name || !s.llm || !s.llm.id || catalogQueried.has(s.name)) return;
   catalogQueried.add(s.name);
   s.llm.loading = true;
-  fetch("/api/spaces/" + encodeURIComponent(s.name) + "/models")
+  fetch("/api/spaces/" + encodeURIComponent(s.name) + "/models", { credentials: "same-origin" })
     .then(r => r.ok ? r.json() : Promise.reject())
     .then(data => {
       const x = spaces.find(z => z.name === s.name);
@@ -873,20 +910,42 @@ function themeLabel() {
 function headStatus() {
   const themeBtn = `<button type="button" class="btn icon" data-theme-cycle="1" aria-label="${themeLabel()}">${themeIcon()}</button>`;
   const who = signedIn
-    ? `<div class="who"><b>${me}</b><button type="button" class="btn danger icon" data-logout="1" aria-label="Log out">${ic.out}</button>${themeBtn}</div>`
-    : `<div class="who"><button type="button" class="btn primary" data-signin="1">Sign in</button>${themeBtn}</div>`;
+    ? `<div class="who"><b>${esc(me)}</b>${isAdmin ? '<span class="tag">admin</span>' : ""}<button type="button" class="btn danger icon" data-logout="1" aria-label="Log out">${ic.out}</button>${themeBtn}</div>`
+    : `<div class="who">${themeBtn}</div>`;
   return who;
 }
+function applySessionChrome() {
+  document.documentElement.classList.toggle("authed", signedIn);
+  document.documentElement.classList.toggle("admin", signedIn && isAdmin);
+}
+async function loadMe() {
+  try {
+    const r = await fetch("/api/me", { credentials: "same-origin" });
+    if (!r.ok) { signedIn = false; me = ""; isAdmin = false; return; }
+    const d = await r.json();
+    me = d.user || "";
+    isAdmin = !!d.admin;
+    signedIn = !!me;
+  } catch (_) {
+    signedIn = false; me = ""; isAdmin = false;
+  }
+}
 function logout() {
-  signedIn = false;
-  closeOauth();
-  toast("signed out");
-  render();
+  location.href = "/auth/logout";
 }
 function signin() {
-  signedIn = true;
-  toast("signed in · " + me);
-  showTab("spaces");
+  const gate = document.getElementById("gate");
+  const v = document.getElementById("gate-vid");
+  const btn = document.querySelector("#gate [data-signin]");
+  if (btn) btn.disabled = true;
+  if (gate) gate.classList.add("playing");
+  const go = () => { location.href = "/auth/login"; };
+  if (!v) { go(); return; }
+  v.loop = false;
+  v.onended = go;
+  v.src = "/assets/hermes-girl-snap.mp4";
+  v.play().catch(go);
+  setTimeout(go, 7500);
 }
 function resolvedTheme() {
   if (themePref === "light" || themePref === "dark") return themePref;
@@ -2181,19 +2240,8 @@ function patchModels() {
   sel.dataset.names = names;
 }
 function render() {
+  applySessionChrome();
   if (!signedIn) {
-    document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "spaces"));
-    heads();
-    $("spaces").innerHTML = `
-      <div class="wrap">
-        <div class="panel" style="max-width:360px;margin:0">
-          <h3>Authentik</h3>
-          <p class="note" style="margin:0">Director identity is this session. Create Space assigns you as owner. Log out ends it.</p>
-          <div class="actions" style="margin:12px 0 0">
-            <button type="button" class="btn primary" data-signin="1">Sign in</button>
-          </div>
-        </div>
-      </div>`;
     return;
   }
   heads();
@@ -2437,7 +2485,15 @@ setTheme(themePref, false);
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   if (themePref === "auto") setTheme("auto", false);
 });
-loadSpaces().then(() => { render(); armSpacesPoll(); });
+(async function boot() {
+  await loadMe();
+  applySessionChrome();
+  if (new URLSearchParams(location.search).get("error") === "sso") toast("sign in failed");
+  if (!signedIn) return;
+  await loadSpaces();
+  render();
+  armSpacesPoll();
+})();
 </script>
 </body>
 </html>

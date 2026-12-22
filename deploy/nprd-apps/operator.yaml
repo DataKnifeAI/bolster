@@ -37,17 +37,15 @@ spec:
               value: hermes
             - name: BOLSTER_DIRECTOR_BIND
               value: 0.0.0.0:8080
-            - name: BOLSTER_DIRECTOR_MUTATE_CIDRS
-              # nprd nodes + workstation VLAN (Hermes desktop / this LAN).
-              value: 192.168.14.0/24,192.168.3.0/24
-            - name: BOLSTER_DIRECTOR_TRUSTED_PROXIES
-              # RKE2 pod CIDR. Empty env denies the Traefik XFF path.
-              # director-ingress NetworkPolicy is the in-cluster gate
-              # (kube-system/rke2-traefik only), not this CIDR alone.
-              value: 10.42.0.0/16
             # AUTHENTIK_URL + AUTHENTIK_TOKEN from out-of-band Secret
             # bolster-authentik. Overlay does not pin the issuer host.
-            # OIDC users default to BOLSTER_DEFAULT_OWNER / space owner.
+            # Director SSO app slug `bolster` is group-gated. Extra-space
+            # OIDC binds the space owner. Session HMAC derives from
+            # AUTHENTIK_TOKEN when BOLSTER_SESSION_SECRET is unset.
+            - name: BOLSTER_DIRECTOR_GROUP
+              value: dataknife
+            - name: BOLSTER_ADMINS
+              value: lee
             - name: BOLSTER_DEFAULT_OWNER
               value: lee
             - name: AUTHENTIK_URL
@@ -90,9 +88,9 @@ spec:
 # Operator SA/Role/RoleBinding live in operator-rbac.yaml (manual). GitLab
 # hermes-deploy must not get roles/rolebindings/serviceaccounts — that is
 # self-escalation — and cannot grant delete verbs it does not hold.
-# In-cluster gate for director mutations. App-level trusted proxies is
-# 10.42.0.0/16 (RKE2 pods); this policy is what stops other pods spoofing
-# X-Forwarded-For. Same Traefik + LAN shape as gateway-ingress.
+# In-cluster reachability for director HTTP. Mutations are session-gated;
+# this policy still stops other pods hitting the director port. Same Traefik
+# + LAN shape as gateway-ingress.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -10,6 +10,7 @@ use bolster_crd::{API_GROUP, API_VERSION};
 mod authentik;
 mod director;
 mod hermes_image;
+mod session;
 mod spaces;
 mod stats;
 

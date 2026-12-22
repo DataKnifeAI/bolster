@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use bolster_crd::{
     adopt_oidc_slug, occupancy_from_slugs, oidc_backend_slug, oidc_backend_slug_legacy,
-    space_display_name, AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired, SPACE_HASH_HEX_LEN,
+    space_display_name, AgentAuthMode, AgentAuthSpec, AgentRef, OidcDesired, DIRECTOR_PUBLIC_HOST,
+    SPACE_HASH_HEX_LEN,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -46,6 +47,8 @@ pub enum Error {
     NotFound(&'static str),
     #[error("authentik user {0} does not exist (operator does not create users)")]
     MissingUser(String),
+    #[error("authentik group {0} does not exist (operator does not create groups)")]
+    MissingGroup(String),
     #[error(transparent)]
     AuthSpec(#[from] bolster_crd::AuthSpecError),
     #[error(transparent)]
@@ -65,6 +68,7 @@ pub struct Ensured {
     pub patched_provider: bool,
     pub created_application: bool,
     pub bound_users: Vec<String>,
+    pub bound_groups: Vec<String>,
 }
 
 impl Ensured {
@@ -116,6 +120,15 @@ impl Client {
     }
 
     pub async fn ensure(&self, desired: &OidcDesired) -> Result<Ensured, Error> {
+        // Group-gated apps (director) must not create a public PKCE client
+        // before the group exists — Authentik with no bindings fail-opens.
+        for name in &desired.allowed_groups {
+            let name = name.trim();
+            self.find_group(name)
+                .await?
+                .ok_or_else(|| Error::MissingGroup(name.to_string()))?;
+        }
+
         let flows = self.resolve_flows().await?;
         let mappings = self.resolve_scope_mappings().await?;
         let signing_key = self.resolve_signing_key().await?;
@@ -128,6 +141,9 @@ impl Client {
         let bound_users = self
             .ensure_user_bindings(&application_pk, &desired.allowed_users)
             .await?;
+        let bound_groups = self
+            .ensure_group_bindings(&application_pk, &desired.allowed_groups)
+            .await?;
 
         Ok(Ensured {
             provider_pk,
@@ -137,6 +153,7 @@ impl Client {
             patched_provider,
             created_application,
             bound_users,
+            bound_groups,
         })
     }
 
@@ -310,6 +327,113 @@ impl Client {
             bound.push(username.clone());
         }
         Ok(bound)
+    }
+
+    async fn ensure_group_bindings(
+        &self,
+        application_pk: &str,
+        groups: &[String],
+    ) -> Result<Vec<String>, Error> {
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let existing: List<Binding> = self
+            .json(
+                reqwest::Method::GET,
+                &format!("/api/v3/policies/bindings/?target={application_pk}&page_size=100"),
+                None,
+            )
+            .await?;
+        let mut bound = Vec::new();
+        for name in groups {
+            let group = self
+                .find_group(name)
+                .await?
+                .ok_or_else(|| Error::MissingGroup(name.clone()))?;
+            let already = existing
+                .results
+                .iter()
+                .any(|b| b.group.as_ref() == Some(&group.pk) && b.enabled);
+            if already {
+                bound.push(name.clone());
+                continue;
+            }
+            let body = json!({
+                "group": group.pk,
+                "target": application_pk,
+                "order": 0,
+                "timeout": 30,
+                "enabled": true,
+                "negate": false,
+                "failure_result": false,
+            });
+            let _: Value = self
+                .json(
+                    reqwest::Method::POST,
+                    "/api/v3/policies/bindings/",
+                    Some(&body),
+                )
+                .await?;
+            tracing::info!(group = %name, "bound Authentik group to application");
+            bound.push(name.clone());
+        }
+        Ok(bound)
+    }
+
+    pub async fn user_in_group(&self, username: &str, group_name: &str) -> Result<bool, Error> {
+        let Some(listed) = self.find_user(username).await? else {
+            return Ok(false);
+        };
+        let user: User = self
+            .json(
+                reqwest::Method::GET,
+                &format!("/api/v3/core/users/{}/", listed.pk),
+                None,
+            )
+            .await?;
+        let Some(group) = self.find_group(group_name).await? else {
+            return Err(Error::MissingGroup(group_name.to_string()));
+        };
+        Ok(user.groups.iter().any(|g| pk_key(g) == pk_key(&group.pk)))
+    }
+
+    async fn drop_director_oidc(&self) -> Result<(), Error> {
+        let slug = DIRECTOR_APP_SLUG;
+        let app = self.find_application(slug).await?;
+        let provider_pk = app.as_ref().and_then(|a| a.provider);
+        if app.is_some() {
+            self.delete_ok(&format!("/api/v3/core/applications/{slug}/"))
+                .await?;
+            tracing::warn!(
+                slug,
+                "dropped director Authentik application; group missing"
+            );
+        }
+        if let Some(pk) = provider_pk {
+            self.delete_ok(&format!("/api/v3/providers/oauth2/{pk}/"))
+                .await?;
+        }
+        if let Some(p) = self.find_provider(DIRECTOR_CLIENT_ID).await? {
+            if Some(p.pk) != provider_pk {
+                self.delete_ok(&format!("/api/v3/providers/oauth2/{}/", p.pk))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn find_group(&self, name: &str) -> Result<Option<Group>, Error> {
+        let list: List<Group> = self
+            .json(
+                reqwest::Method::GET,
+                &format!(
+                    "/api/v3/core/groups/?name={}&page_size=20",
+                    urlencoding_lite(name)
+                ),
+                None,
+            )
+            .await?;
+        Ok(list.results.into_iter().find(|g| g.name == name))
     }
 
     async fn find_provider(&self, client_id: &str) -> Result<Option<Provider>, Error> {
@@ -588,18 +712,36 @@ struct Application {
 struct User {
     pk: i32,
     username: String,
+    #[serde(default)]
+    groups: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
 struct Binding {
     #[serde(default)]
     user: Option<i32>,
+    #[serde(default)]
+    group: Option<Value>,
     #[serde(default = "default_true")]
     enabled: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct Group {
+    pk: Value,
+    name: String,
+}
+
 fn default_true() -> bool {
     true
+}
+
+fn pk_key(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => v.to_string(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -637,6 +779,36 @@ fn truncate_body(raw: &str) -> String {
 
 fn urlencoding_lite(s: &str) -> String {
     url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
+}
+
+pub const DIRECTOR_APP_SLUG: &str = "bolster";
+pub const DIRECTOR_CLIENT_ID: &str = "bolster-webapp";
+
+pub fn director_desired(group: &str) -> Result<OidcDesired, Error> {
+    let group = group.trim();
+    if group.is_empty() {
+        return Err(Error::MissingEnv("BOLSTER_DIRECTOR_GROUP"));
+    }
+    Ok(OidcDesired {
+        application_name: "Bolster".into(),
+        application_slug: DIRECTOR_APP_SLUG.into(),
+        client_id: DIRECTOR_CLIENT_ID.into(),
+        redirect_uri: format!("https://{DIRECTOR_PUBLIC_HOST}/auth/callback"),
+        allowed_users: Vec::new(),
+        allowed_groups: vec![group.to_string()],
+    })
+}
+
+/// Operator-owned director SSO app. Group-gated. Does not create users or groups.
+/// Missing group: drop a leftover unbound director app, then error.
+pub async fn ensure_director(group: &str) -> Result<Ensured, Error> {
+    let client = Client::from_env()?;
+    let desired = director_desired(group)?;
+    if client.find_group(group.trim()).await?.is_none() {
+        client.drop_director_oidc().await?;
+        return Err(Error::MissingGroup(group.trim().to_string()));
+    }
+    client.ensure(&desired).await
 }
 
 /// Director Request space / extra-space reconcile. Env token, no secrets on argv.
@@ -1307,5 +1479,84 @@ mod tests {
 
         let client = Client::new(server.uri(), "token").unwrap();
         client.drop_space_oidc(SPACE).await.unwrap();
+    }
+
+    #[test]
+    fn director_desired_is_group_gated() {
+        let d = director_desired("dataknife").unwrap();
+        assert_eq!(d.application_name, "Bolster");
+        assert_eq!(d.application_slug, DIRECTOR_APP_SLUG);
+        assert_eq!(d.client_id, DIRECTOR_CLIENT_ID);
+        assert_eq!(
+            d.redirect_uri,
+            "https://bolster.dataknife.net/auth/callback"
+        );
+        assert!(d.allowed_users.is_empty());
+        assert_eq!(d.allowed_groups, vec!["dataknife".to_string()]);
+        assert!(director_desired("").is_err());
+        assert!(director_desired("  ").is_err());
+    }
+
+    #[tokio::test]
+    async fn ensure_does_not_create_app_when_group_missing() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/groups/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/core/applications/"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let err = client
+            .ensure(&director_desired("dataknife").unwrap())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::MissingGroup(g) if g == "dataknife"));
+    }
+
+    #[tokio::test]
+    async fn user_in_group_matches_pk() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/users/"))
+            .respond_with(list(json!([{ "pk": 3, "username": "lee" }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/users/3/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": 3,
+                "username": "lee",
+                "groups": ["grp-uuid"]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/groups/"))
+            .respond_with(list(json!([{ "pk": "grp-uuid", "name": "dataknife" }])))
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        assert!(client.user_in_group("lee", "dataknife").await.unwrap());
+        assert!(!client.user_in_group("dad", "dataknife").await.unwrap());
+    }
+
+    #[test]
+    fn pk_key_normalizes_uuid_and_int() {
+        assert_eq!(pk_key(&json!("abc")), "abc");
+        assert_eq!(pk_key(&json!(7)), "7");
     }
 }

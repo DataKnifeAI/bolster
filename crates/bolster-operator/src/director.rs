@@ -5,14 +5,15 @@
 //! (Traefik default wildcard; one label). Spaces are live StatefulSets.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use axum::extract::{ConnectInfo, Path, Request, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
-use axum::middleware::{self, Next};
+use axum::extract::{Extension, Path, State};
+use axum::http::{header, StatusCode};
+use axum::middleware;
+
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
@@ -35,6 +36,7 @@ use crate::hermes_image::{
     hermes_channel_ok, hermes_image_ref, load_hermes_catalog, resolve_hermes_tag,
     stamp_hermes_image, HERMES_FALLBACK_TAG,
 };
+use crate::session::{parse_csv, session_secret_from_env, Session};
 use crate::spaces::{
     allowed_connect_addr, container_resources, default_settings, disk_expands, hermes_image,
     image_tag, is_hermes_gateway_sts, is_sts_data_pvc, is_worker_sts, llm_id,
@@ -48,9 +50,19 @@ use crate::spaces::{
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
+#[path = "director_sso.rs"]
+mod director_sso;
+use director_sso::{
+    api_me, auth_callback, auth_login, auth_logout, deny_admin, deny_space, require_session,
+    visible_spaces,
+};
+
 const HTML: &str = include_str!("../../../web/director.html");
 const MASCOT_POSTER: &[u8] = include_bytes!("../../../web/assets/hermes-girl-panel.jpg");
 const MASCOT_VIDEO: &[u8] = include_bytes!("../../../web/assets/hermes-girl-panel.mp4");
+const BENCH_POSTER: &[u8] = include_bytes!("../../../web/assets/hermes-girl-bench.jpg");
+const BENCH_VIDEO: &[u8] = include_bytes!("../../../web/assets/hermes-girl-bench.mp4");
+const SNAP_VIDEO: &[u8] = include_bytes!("../../../web/assets/hermes-girl-snap.mp4");
 const FIELD_MANAGER: &str = "bolster-operator";
 const SETTINGS_TRIES: u32 = 8;
 static REQ_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -60,8 +72,9 @@ struct App {
     cluster: String,
     namespace: String,
     owner: String,
-    mutate_cidrs: Vec<(u32, u32)>,
-    trusted_proxies: Vec<(u32, u32)>,
+    session_secret: Vec<u8>,
+    admins: Vec<String>,
+    director_group: String,
     client: Option<Client>,
     usage_hist: Arc<Mutex<HashMap<String, UsageHist>>>,
     net_prev: Arc<Mutex<HashMap<String, NetSample>>>,
@@ -258,6 +271,7 @@ pub async fn run() -> anyhow::Result<()> {
         if let Err(err) = ensure(&app).await {
             tracing::warn!(error = %err, "director ensure failed; serving anyway");
         }
+        ensure_director_oidc(&app).await;
         ensure_extra_spaces_oidc(&app).await;
         ensure_space_stats(&app).await;
         let bg = app.clone();
@@ -267,6 +281,7 @@ pub async fn run() -> anyhow::Result<()> {
                 if let Err(err) = ensure(&bg).await {
                     tracing::warn!(error = %err, "director ensure retry failed");
                 }
+                ensure_director_oidc(&bg).await;
                 ensure_extra_spaces_oidc(&bg).await;
                 ensure_space_stats(&bg).await;
             }
@@ -299,11 +314,19 @@ pub async fn ensure_once() -> anyhow::Result<()> {
 
 fn router(app: App) -> Router {
     let state = Arc::new(app);
-    Router::new()
+    let public = Router::new()
         .route("/", get(index))
         .route("/assets/hermes-girl-panel.jpg", get(mascot_poster))
         .route("/assets/hermes-girl-panel.mp4", get(mascot_video))
+        .route("/assets/hermes-girl-bench.jpg", get(bench_poster))
+        .route("/assets/hermes-girl-bench.mp4", get(bench_video))
+        .route("/assets/hermes-girl-snap.mp4", get(snap_video))
         .route("/api/health", get(health))
+        .route("/api/me", get(api_me))
+        .route("/auth/login", get(auth_login))
+        .route("/auth/callback", get(auth_callback))
+        .route("/auth/logout", get(auth_logout));
+    let api = Router::new()
         .route("/api/settings", get(get_settings).put(put_settings))
         .route("/api/spaces", get(list_spaces).post(request_space))
         .route("/api/spaces/{name}", delete(delete_space))
@@ -323,82 +346,11 @@ fn router(app: App) -> Router {
         .route("/api/updates/roll", post(roll_updates))
         .route("/api/size-requests/{id}/approve", post(approve_size))
         .route("/api/size-requests/{id}/deny", post(deny_size))
-        .layer(middleware::from_fn_with_state(state.clone(), require_lan))
-        .with_state(state)
-}
-
-async fn require_lan(
-    State(app): State<Arc<App>>,
-    ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    req: Request,
-    next: Next,
-) -> Response {
-    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
-        return next.run(req).await;
-    }
-    let Some(peer) = peer_ipv4(addr) else {
-        return fail(
-            StatusCode::FORBIDDEN,
-            "mutations are LAN-only until director SSO",
-        );
-    };
-    if mutate_ok(&app, peer, &headers) {
-        next.run(req).await
-    } else {
-        fail(
-            StatusCode::FORBIDDEN,
-            "mutations are LAN-only until director SSO",
-        )
-    }
-}
-
-fn parse_cidr(s: &str) -> Option<(u32, u32)> {
-    let (addr, bits) = s.trim().split_once('/')?;
-    let ip: Ipv4Addr = addr.parse().ok()?;
-    let bits: u32 = bits.parse().ok()?;
-    if bits > 32 {
-        return None;
-    }
-    let mask = if bits == 0 { 0 } else { !0u32 << (32 - bits) };
-    Some((u32::from(ip) & mask, mask))
-}
-
-fn parse_cidrs(raw: &str) -> Vec<(u32, u32)> {
-    raw.split(',').filter_map(parse_cidr).collect()
-}
-
-fn in_cidrs(cidrs: &[(u32, u32)], ip: Ipv4Addr) -> bool {
-    let n = u32::from(ip);
-    cidrs.iter().any(|(net, mask)| n & mask == *net)
-}
-
-fn peer_ipv4(addr: SocketAddr) -> Option<Ipv4Addr> {
-    match addr.ip() {
-        IpAddr::V4(ip) => Some(ip),
-        IpAddr::V6(ip) => ip.to_ipv4_mapped(),
-    }
-}
-
-fn last_xff(headers: &HeaderMap) -> Option<Ipv4Addr> {
-    let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
-    raw.split(',')
-        .rev()
-        .map(str::trim)
-        .find_map(|s| s.parse().ok())
-}
-
-fn mutate_ok(app: &App, peer: Ipv4Addr, headers: &HeaderMap) -> bool {
-    if app.mutate_cidrs.is_empty() {
-        return false;
-    }
-    if in_cidrs(&app.mutate_cidrs, peer) {
-        return true;
-    }
-    if !in_cidrs(&app.trusted_proxies, peer) {
-        return false;
-    }
-    last_xff(headers).is_some_and(|ip| in_cidrs(&app.mutate_cidrs, ip))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_session,
+        ));
+    public.merge(api).with_state(state)
 }
 
 async fn index() -> Html<&'static str> {
@@ -425,6 +377,36 @@ async fn mascot_video() -> impl IntoResponse {
     )
 }
 
+async fn bench_poster() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        BENCH_POSTER,
+    )
+}
+
+async fn bench_video() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "video/mp4"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        BENCH_VIDEO,
+    )
+}
+
+async fn snap_video() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "video/mp4"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        SNAP_VIDEO,
+    )
+}
+
 async fn health() -> Json<Value> {
     Json(json!({
         "ok": true,
@@ -440,9 +422,9 @@ fn spaces_ok(spaces: Vec<SpaceView>) -> Response {
     Json(spaces).into_response()
 }
 
-async fn list_spaces(State(app): State<Arc<App>>) -> Response {
+async fn list_spaces(State(app): State<Arc<App>>, Extension(sess): Extension<Session>) -> Response {
     match load_spaces(&app).await {
-        Ok(spaces) => spaces_ok(spaces),
+        Ok(spaces) => spaces_ok(visible_spaces(&sess, spaces)),
         Err(err) => {
             tracing::error!(error = %err, "list spaces");
             fail(StatusCode::INTERNAL_SERVER_ERROR, err)
@@ -450,14 +432,24 @@ async fn list_spaces(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn get_settings(State(app): State<Arc<App>>) -> Response {
+async fn get_settings(
+    State(app): State<Arc<App>>,
+    Extension(_sess): Extension<Session>,
+) -> Response {
     match settings_view(&app).await {
         Ok(s) => Json(s).into_response(),
         Err(err) => fail(StatusCode::INTERNAL_SERVER_ERROR, err),
     }
 }
 
-async fn put_settings(State(app): State<Arc<App>>, Json(mut body): Json<Settings>) -> Response {
+async fn put_settings(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Json(mut body): Json<Settings>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     body.hermes = body.hermes.trim().to_string();
     if body.hermes.is_empty() {
         body.hermes = crate::hermes_image::default_hermes_channel();
@@ -476,9 +468,13 @@ async fn put_settings(State(app): State<Arc<App>>, Json(mut body): Json<Settings
 
 async fn put_space_image(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<ImageBody>,
 ) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     match set_image(&app, &name, false, &body.to).await {
         Ok(()) => match load_spaces(&app).await {
             Ok(spaces) => spaces_ok(spaces),
@@ -490,9 +486,13 @@ async fn put_space_image(
 
 async fn put_worker_image(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<ImageBody>,
 ) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match set_image(&app, &name, true, &body.to).await {
         Ok(()) => match load_workers(&app).await {
             Ok(w) => Json(w).into_response(),
@@ -502,15 +502,24 @@ async fn put_worker_image(
     }
 }
 
-async fn roll_updates(State(app): State<Arc<App>>) -> Response {
+async fn roll_updates(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match roll_images(&app).await {
         Ok(spaces) => spaces_ok(spaces),
         Err(err) => fail(status_for(&err), err),
     }
 }
 
-async fn request_space(State(app): State<Arc<App>>) -> Response {
-    match create_space(&app).await {
+async fn request_space(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+) -> Response {
+    match create_space(&app, &sess.user).await {
         Ok(spaces) => spaces_ok(spaces),
         Err(err) => {
             tracing::error!(error = %err, "request space");
@@ -519,14 +528,28 @@ async fn request_space(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn toggle_space(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+async fn toggle_space(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     match toggle(&app, &name).await {
         Ok(spaces) => spaces_ok(spaces),
         Err(err) => fail(status_for(&err), err),
     }
 }
 
-async fn delete_space(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+async fn delete_space(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     match remove_space(&app, &name).await {
         Ok(spaces) => spaces_ok(spaces),
         Err(err) => fail(status_for(&err), err),
@@ -535,9 +558,13 @@ async fn delete_space(State(app): State<Arc<App>>, Path(name): Path<String>) -> 
 
 async fn apply_size(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<SizeBody>,
 ) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     let size = if body.size.is_empty() {
         body.to
     } else {
@@ -551,9 +578,13 @@ async fn apply_size(
 
 async fn request_size(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<SizeBody>,
 ) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     let to = if body.to.is_empty() {
         body.size
     } else {
@@ -565,14 +596,28 @@ async fn request_size(
     }
 }
 
-async fn approve_size(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+async fn approve_size(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match resolve_size_request(&app, &id, true).await {
         Ok(s) => Json(s).into_response(),
         Err(err) => fail(status_for(&err), err),
     }
 }
 
-async fn deny_size(State(app): State<Arc<App>>, Path(id): Path<String>) -> Response {
+async fn deny_size(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match resolve_size_request(&app, &id, false).await {
         Ok(s) => Json(s).into_response(),
         Err(err) => fail(status_for(&err), err),
@@ -615,12 +660,9 @@ impl App {
         let cluster = std::env::var("BOLSTER_CLUSTER").unwrap_or_else(|_| "nprd-apps".into());
         let namespace = std::env::var("BOLSTER_NAMESPACE").unwrap_or_else(|_| "hermes".into());
         let owner = std::env::var("BOLSTER_DEFAULT_OWNER").unwrap_or_else(|_| "lee".into());
-        let mutate_cidrs = parse_cidrs(
-            &std::env::var("BOLSTER_DIRECTOR_MUTATE_CIDRS")
-                .unwrap_or_else(|_| "192.168.14.0/24".into()),
-        );
-        let trusted_proxies =
-            parse_cidrs(&std::env::var("BOLSTER_DIRECTOR_TRUSTED_PROXIES").unwrap_or_default());
+        let session_secret = session_secret_from_env();
+        let admins = parse_csv(&std::env::var("BOLSTER_ADMINS").unwrap_or_else(|_| "lee".into()));
+        let director_group = std::env::var("BOLSTER_DIRECTOR_GROUP").unwrap_or_default();
         let client = match Client::try_default().await {
             Ok(c) => Some(c),
             Err(err) => {
@@ -632,8 +674,9 @@ impl App {
             cluster,
             namespace,
             owner,
-            mutate_cidrs,
-            trusted_proxies,
+            session_secret,
+            admins,
+            director_group,
             client,
             usage_hist: Arc::new(Mutex::new(HashMap::new())),
             net_prev: Arc::new(Mutex::new(HashMap::new())),
@@ -655,7 +698,13 @@ async fn kube(app: &App) -> anyhow::Result<Client> {
         .ok_or_else(|| anyhow::anyhow!("kube client unavailable"))
 }
 
-async fn list_workers(State(app): State<Arc<App>>) -> Response {
+async fn list_workers(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match load_workers(&app).await {
         Ok(workers) => Json(workers).into_response(),
         Err(err) => {
@@ -665,7 +714,14 @@ async fn list_workers(State(app): State<Arc<App>>) -> Response {
     }
 }
 
-async fn spin_worker(State(app): State<Arc<App>>, Json(body): Json<WorkerBody>) -> Response {
+async fn spin_worker(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Json(body): Json<WorkerBody>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match create_worker(&app, &body).await {
         Ok(workers) => Json(workers).into_response(),
         Err(err) => {
@@ -675,7 +731,14 @@ async fn spin_worker(State(app): State<Arc<App>>, Json(body): Json<WorkerBody>) 
     }
 }
 
-async fn toggle_worker(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+async fn toggle_worker(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match toggle_named(&app, &name, true).await {
         Ok(_) => match load_workers(&app).await {
             Ok(w) => Json(w).into_response(),
@@ -685,7 +748,14 @@ async fn toggle_worker(State(app): State<Arc<App>>, Path(name): Path<String>) ->
     }
 }
 
-async fn delete_worker(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+async fn delete_worker(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match remove_worker(&app, &name).await {
         Ok(w) => Json(w).into_response(),
         Err(err) => fail(status_for(&err), err),
@@ -694,9 +764,13 @@ async fn delete_worker(State(app): State<Arc<App>>, Path(name): Path<String>) ->
 
 async fn set_worker_replicas(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<ReplicasBody>,
 ) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     match patch_replicas(&app, &name, body.replicas, true).await {
         Ok(_) => match load_workers(&app).await {
             Ok(w) => Json(w).into_response(),
@@ -708,9 +782,13 @@ async fn set_worker_replicas(
 
 async fn apply_worker_size(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<SizeBody>,
 ) -> Response {
+    if let Some(r) = deny_admin(&sess) {
+        return r;
+    }
     let size = if body.size.is_empty() {
         body.to
     } else {
@@ -727,9 +805,13 @@ async fn apply_worker_size(
 
 async fn put_model(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<ModelBody>,
 ) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     match patch_model(&app, &name, &body).await {
         Ok(spaces) => spaces_ok(spaces),
         Err(err) => fail(status_for(&err), err),
@@ -738,16 +820,27 @@ async fn put_model(
 
 async fn probe_space_models(
     State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<ProbeBody>,
 ) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     match probe_remote_models(&app, &name, &body.base_url, &body.api_key).await {
         Ok(llm) => Json(llm).into_response(),
         Err(err) => fail(status_for(&err), err),
     }
 }
 
-async fn list_space_models(State(app): State<Arc<App>>, Path(name): Path<String>) -> Response {
+async fn list_space_models(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(name): Path<String>,
+) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
     match space_models(&app, &name).await {
         Ok(llm) => Json(llm).into_response(),
         Err(err) => fail(status_for(&err), err),
@@ -1022,7 +1115,7 @@ fn warn_unless_gone<T>(kind: &str, name: &str, res: Result<T, kube::Error>) {
     }
 }
 
-async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
+async fn create_space(app: &App, owner: &str) -> anyhow::Result<Vec<SpaceView>> {
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let gateway = sts_api.get(SLICE0_NAME).await?;
@@ -1046,7 +1139,7 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         .unwrap_or(0)
         .wrapping_add(taken.len() as u128)
         .wrapping_add(1);
-    let name = allocate_space_name(&app.cluster, &app.namespace, &app.owner, &taken, mix)?;
+    let name = allocate_space_name(&app.cluster, &app.namespace, owner, &taken, mix)?;
     let cm_api: Api<ConfigMap> = Api::namespaced(client.clone(), &app.namespace);
     let gateway_cm = cm_api.get(GATEWAY_CONFIG_CM).await?;
     let src = gateway_cm
@@ -1057,7 +1150,7 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
     let agent = app.agent(&name);
     let public_url = space_public_url(agent);
     let mut yaml = space_config_yaml(src, &public_url);
-    yaml = maybe_pin_oauth(app, agent, &public_url, yaml).await;
+    yaml = maybe_pin_oauth(app, agent, &public_url, yaml, owner).await;
     let cm_name = space_config_name(&name);
     let settings = load_settings(app).await?;
     let size = DEFAULT_SPACE_SIZE;
@@ -1071,7 +1164,7 @@ async fn create_space(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         &gateway,
         &app.namespace,
         &name,
-        &app.owner,
+        owner,
         &cm_name,
         &stats_image(app).await,
     )?;
@@ -2587,19 +2680,23 @@ fn authentik_token_present() -> bool {
         .is_some_and(|s| !s.trim().is_empty())
 }
 
-fn oidc_users(app: &App) -> Vec<String> {
-    match std::env::var("BOLSTER_OIDC_USERS") {
-        Ok(s) if !s.trim().is_empty() => s
-            .split(',')
-            .map(|u| u.trim().to_string())
-            .filter(|u| !u.is_empty())
-            .collect(),
-        _ => vec![app.owner.clone()],
-    }
-}
-
 fn authentik_url() -> anyhow::Result<String> {
     std::env::var("AUTHENTIK_URL").map_err(|_| anyhow::anyhow!("missing AUTHENTIK_URL"))
+}
+
+async fn ensure_director_oidc(app: &App) {
+    if !authentik_token_present() {
+        tracing::debug!("AUTHENTIK_TOKEN unset; skip director OIDC");
+        return;
+    }
+    let group = app.director_group.trim();
+    if group.is_empty() {
+        tracing::debug!("BOLSTER_DIRECTOR_GROUP unset; skip director OIDC");
+        return;
+    }
+    if let Err(err) = crate::authentik::ensure_director(group).await {
+        tracing::warn!(error = %err, "director Authentik ensure failed");
+    }
 }
 
 async fn ensure_extra_spaces_oidc(app: &App) {
@@ -2644,7 +2741,17 @@ async fn pin_space_oidc(app: &App, name: &str) -> anyhow::Result<()> {
     }
     let public_url = space_public_url(agent);
     let issuer_base = authentik_url()?;
-    let ensured = crate::authentik::ensure_space(agent, &public_url, &oidc_users(app)).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let sts = sts_api.get(name).await?;
+    let owner = sts
+        .metadata
+        .annotations
+        .as_ref()
+        .and_then(|a| a.get(OWNER_ANNOTATION))
+        .cloned()
+        .filter(|o| !o.is_empty())
+        .unwrap_or_else(|| app.owner.clone());
+    let ensured = crate::authentik::ensure_space(agent, &public_url, &[owner]).await?;
     let oauth = ensured.dashboard_oauth(&issuer_base);
     let yaml = inject_self_hosted_oauth(&space_config_yaml(&src, &public_url), &oauth);
     let client_id_line = format!("client_id: {}", oauth.client_id);
@@ -2817,7 +2924,13 @@ fn inject_self_hosted_oauth(yaml: &str, oauth: &crate::authentik::DashboardOauth
     out
 }
 
-async fn maybe_pin_oauth(app: &App, agent: AgentRef<'_>, public_url: &str, yaml: String) -> String {
+async fn maybe_pin_oauth(
+    _app: &App,
+    agent: AgentRef<'_>,
+    public_url: &str,
+    yaml: String,
+    owner: &str,
+) -> String {
     if !authentik_token_present() {
         tracing::warn!(
             space = %agent.name,
@@ -2836,7 +2949,7 @@ async fn maybe_pin_oauth(app: &App, agent: AgentRef<'_>, public_url: &str, yaml:
             return yaml;
         }
     };
-    match crate::authentik::ensure_space(agent, public_url, &oidc_users(app)).await {
+    match crate::authentik::ensure_space(agent, public_url, &[owner.to_string()]).await {
         Ok(ensured) => inject_self_hosted_oauth(&yaml, &ensured.dashboard_oauth(&issuer_base)),
         Err(err) => {
             tracing::warn!(
@@ -3456,8 +3569,9 @@ mod tests {
             cluster: "nprd-apps".into(),
             namespace: "hermes".into(),
             owner: "lee".into(),
-            mutate_cidrs: Vec::new(),
-            trusted_proxies: Vec::new(),
+            session_secret: vec![1; 32],
+            admins: vec!["lee".into()],
+            director_group: "dataknife".into(),
             client: None,
             usage_hist: Arc::new(Mutex::new(HashMap::new())),
             net_prev: Arc::new(Mutex::new(HashMap::new())),
@@ -3510,7 +3624,7 @@ mod tests {
     #[test]
     fn html_is_baked_into_operator() {
         assert!(HTML.contains("<title>Bolster · Director</title>"));
-        assert!(HTML.contains("fetch(\"/api/spaces\")"));
+        assert!(HTML.contains("fetch(\"/api/spaces\", { credentials: \"same-origin\" })"));
         assert!(HTML.contains("/api/spaces/\" + encodeURIComponent(name) + \"/toggle\""));
         assert!(!HTML.contains("throw new Error(\"empty\")"));
         assert!(HTML.contains("method: \"DELETE\""));
@@ -3551,6 +3665,14 @@ mod tests {
         assert!(HTML.contains("function patchUpgrade"));
         assert!(HTML.contains("/assets/hermes-girl-panel.mp4"));
         assert!(HTML.contains("upgrade-mascot"));
+        assert!(HTML.contains("Unleash Hermes"));
+        assert!(HTML.contains("/assets/hermes-girl-bench.mp4"));
+        assert!(HTML.contains("/assets/hermes-girl-snap.mp4"));
+        assert!(HTML.contains("/api/me"));
+        assert!(HTML.contains("/auth/login"));
+        assert!(HTML.contains("html:not(.authed)"));
+        assert!(!HTML.contains("let signedIn = true;"));
+        assert!(!HTML.contains("const me = \"lee\";"));
         assert!(!HTML.contains("const MOCK"));
     }
 
@@ -3560,6 +3682,12 @@ mod tests {
         assert!(MASCOT_POSTER.len() > 50_000);
         assert!(MASCOT_VIDEO.len() > 1_000_000);
         assert!(MASCOT_VIDEO.windows(4).any(|w| w == b"ftyp"));
+        assert!(BENCH_POSTER.starts_with(&[0xff, 0xd8, 0xff]));
+        assert!(BENCH_POSTER.len() > 50_000);
+        assert!(BENCH_VIDEO.len() > 100_000);
+        assert!(BENCH_VIDEO.windows(4).any(|w| w == b"ftyp"));
+        assert!(SNAP_VIDEO.len() > 100_000);
+        assert!(SNAP_VIDEO.windows(4).any(|w| w == b"ftyp"));
     }
 
     #[test]
@@ -4066,16 +4194,18 @@ mod tests {
         assert!(sts.contains("bolster.dataknife.ai/space: gateway"));
         let gitops = include_str!("../../../deploy/nprd-apps/operator.yaml");
         assert!(gitops.contains("BOLSTER_DEFAULT_OWNER"));
-        assert!(gitops.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
-        assert!(gitops.contains("192.168.14.0/24,192.168.3.0/24"));
-        assert!(gitops.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
-        assert!(gitops.contains("10.42.0.0/16"));
+        assert!(!gitops.contains("BOLSTER_DIRECTOR_MUTATE_CIDRS"));
+        assert!(!gitops.contains("BOLSTER_DIRECTOR_TRUSTED_PROXIES"));
+        assert!(gitops.contains("192.168.14.0/24"));
         assert!(!gitops.contains("10.0.0.0/8"));
         assert!(gitops.contains("AUTHENTIK_URL"));
         assert!(gitops.contains("name: bolster-authentik"));
         assert!(gitops.contains("optional: true"));
         assert!(gitops.contains("key: AUTHENTIK_URL"));
         assert!(gitops.contains("key: AUTHENTIK_TOKEN"));
+        assert!(gitops.contains("BOLSTER_DIRECTOR_GROUP"));
+        assert!(gitops.contains("value: dataknife"));
+        assert!(gitops.contains("BOLSTER_ADMINS"));
         assert!(!gitops.contains("https://auth.dataknife.net"));
         assert!(!gitops.contains("BOLSTER_OIDC_USERS"));
         assert!(!gitops.contains("AUTHENTIK_TOKEN:"));
@@ -4108,49 +4238,11 @@ mod tests {
     }
 
     #[test]
-    fn mutations_are_lan_only() {
-        let lan: Ipv4Addr = "192.168.14.10".parse().unwrap();
-        let proxy: Ipv4Addr = "10.42.1.9".parse().unwrap();
-        let public: Ipv4Addr = "8.8.8.8".parse().unwrap();
-        let app = App {
-            cluster: "nprd-apps".into(),
-            namespace: "hermes".into(),
-            owner: "lee".into(),
-            mutate_cidrs: parse_cidrs("192.168.14.0/24"),
-            trusted_proxies: parse_cidrs("10.42.0.0/16"),
-            client: None,
-            usage_hist: Arc::new(Mutex::new(HashMap::new())),
-            net_prev: Arc::new(Mutex::new(HashMap::new())),
-        };
-        let empty = HeaderMap::new();
-        assert!(mutate_ok(&app, lan, &empty));
-        let mut headers = HeaderMap::new();
-        headers.insert("x-real-ip", "192.168.14.10".parse().unwrap());
-        assert!(!mutate_ok(&app, proxy, &headers));
-        headers.clear();
-        headers.insert("x-forwarded-for", "8.8.8.8, 192.168.14.10".parse().unwrap());
-        assert!(mutate_ok(&app, proxy, &headers));
-        headers.insert("x-forwarded-for", "192.168.14.10, 8.8.8.8".parse().unwrap());
-        assert!(!mutate_ok(&app, proxy, &headers));
-        headers.insert("x-forwarded-for", "192.168.14.10".parse().unwrap());
-        assert!(!mutate_ok(&app, public, &headers));
-        let other_pod: Ipv4Addr = "10.1.2.3".parse().unwrap();
-        assert!(!mutate_ok(&app, other_pod, &headers));
-        assert!(!mutate_ok(&app, proxy, &empty));
-        let closed = App {
-            mutate_cidrs: Vec::new(),
-            ..app.clone()
-        };
-        assert!(!mutate_ok(&closed, lan, &empty));
-        assert!(!mutate_ok(&closed, proxy, &headers));
-        let ws: Ipv4Addr = "192.168.3.125".parse().unwrap();
-        assert!(!mutate_ok(&app, ws, &empty));
-        let overlay = App {
-            mutate_cidrs: parse_cidrs("192.168.14.0/24,192.168.3.0/24"),
-            ..app.clone()
-        };
-        assert!(mutate_ok(&overlay, ws, &empty));
-        assert!(mutate_ok(&overlay, lan, &empty));
+    fn mutations_use_session_not_lan() {
+        let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/director.rs"));
+        assert!(src.contains("require_session"));
+        assert!(src.contains("&sess.user"));
+        assert!(src.contains("Extension(sess)"));
     }
 
     #[test]

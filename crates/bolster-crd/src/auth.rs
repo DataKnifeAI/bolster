@@ -61,6 +61,8 @@ pub struct OidcDesired {
     pub client_id: String,
     pub redirect_uri: String,
     pub allowed_users: Vec<String>,
+    /// Authentik group names. Director app is group-gated; extra-space stays user-bound.
+    pub allowed_groups: Vec<String>,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -157,6 +159,7 @@ impl AgentAuthSpec {
             client_id,
             redirect_uri: format!("{origin}/auth/callback"),
             allowed_users,
+            allowed_groups: Vec::new(),
         })
     }
 }
@@ -532,6 +535,7 @@ mod tests {
         assert_eq!(d.application_name, "Hermes db121");
         assert_eq!(d.client_id, "hermes-webapp");
         assert_eq!(d.allowed_users, vec!["lee"]);
+        assert!(d.allowed_groups.is_empty());
     }
 
     #[test]

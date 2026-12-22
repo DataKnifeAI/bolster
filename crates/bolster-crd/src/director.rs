@@ -45,8 +45,10 @@ mod tests {
         assert!(HTML.contains("function logout()"));
         assert!(HTML.contains("function signin()"));
         assert!(HTML.contains("Authentik"));
-        assert!(HTML.contains("fetch(\"/api/spaces\")"));
-        assert!(HTML.contains("fetch(\"/api/workers\")"));
+        assert!(HTML.contains("fetch(\"/api/spaces\""));
+        assert!(HTML.contains("fetch(\"/api/workers\""));
+        assert!(HTML.contains("credentials: \"same-origin\""));
+        assert!(HTML.contains("fetch(\"/api/me\""));
         assert!(HTML.contains("let spaces = []"));
         assert!(!HTML.contains("NOUS-4K2P"));
         assert!(!HTML.contains("inferge-1"));
@@ -167,5 +169,12 @@ mod tests {
         assert!(HTML.contains("function patchUpgrade"));
         assert!(HTML.contains("/assets/hermes-girl-panel.mp4"));
         assert!(HTML.contains("upgrade-mascot"));
+        assert!(HTML.contains("Unleash Hermes"));
+        assert!(HTML.contains("/assets/hermes-girl-bench.mp4"));
+        assert!(HTML.contains("/assets/hermes-girl-snap.mp4"));
+        assert!(HTML.contains("/api/me"));
+        assert!(HTML.contains("/auth/login"));
+        assert!(!HTML.contains("let signedIn = true;"));
+        assert!(!HTML.contains("const me = \"lee\";"));
     }
 }
