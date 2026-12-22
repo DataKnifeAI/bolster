@@ -2178,6 +2178,34 @@ fn stats_sidecar_needs_roll(stats_now: Option<&str>, share: bool) -> bool {
     !share || !usable_stats_image(stats_now.unwrap_or(""))
 }
 
+/// Apply a newer sidecar digest only when the space is stopped, or when
+/// a reboot is already required. A running replica keeps Hermes up.
+fn stats_sidecar_should_patch(
+    stats_now: Option<&str>,
+    share: bool,
+    desired: &str,
+    replicas: i32,
+) -> bool {
+    if !usable_stats_image(desired) {
+        return false;
+    }
+    if stats_sidecar_needs_roll(stats_now, share) {
+        return true;
+    }
+    replicas == 0 && stats_now != Some(desired)
+}
+
+fn stats_image_for_rollout<'a>(item: &StatefulSet, discovered: &'a str) -> Option<&'a str> {
+    if sts_has_data_volume(item)
+        && sts_stats_image(item).is_some()
+        && usable_stats_image(discovered)
+    {
+        Some(discovered)
+    } else {
+        None
+    }
+}
+
 fn pick_usable_image<I>(imgs: I) -> Option<String>
 where
     I: IntoIterator<Item = String>,
@@ -2291,10 +2319,8 @@ async fn ensure_space_stats(app: &App) {
         };
         let has_data = sts_has_data_volume(&item);
         let share = tpl.and_then(|p| p.share_process_namespace).unwrap_or(false);
-        if has_data
-            && usable_stats_image(&image)
-            && stats_sidecar_needs_roll(stats_now.as_deref(), share)
-        {
+        let replicas = item.spec.as_ref().and_then(|s| s.replicas).unwrap_or(1);
+        if has_data && stats_sidecar_should_patch(stats_now.as_deref(), share, &image, replicas) {
             let Ok(mut v) = serde_json::to_value(&item) else {
                 continue;
             };
@@ -2822,7 +2848,22 @@ fn rfc3339_utc_secs(unix: u64) -> String {
     )
 }
 
-fn image_rollout_patch(cname: &str, image: &str, restarted_at: &str) -> Value {
+fn image_rollout_patch(
+    cname: &str,
+    image: &str,
+    restarted_at: &str,
+    stats_image: Option<&str>,
+) -> Value {
+    let mut containers = vec![json!({
+        "name": cname,
+        "image": image
+    })];
+    if let Some(stats) = stats_image.filter(|s| usable_stats_image(s)) {
+        containers.push(json!({
+            "name": STATS_CONTAINER,
+            "image": stats
+        }));
+    }
     json!({
         "spec": {
             "template": {
@@ -2832,10 +2873,7 @@ fn image_rollout_patch(cname: &str, image: &str, restarted_at: &str) -> Value {
                     }
                 },
                 "spec": {
-                    "containers": [{
-                        "name": cname,
-                        "image": image
-                    }]
+                    "containers": containers
                 }
             }
         }
@@ -3067,11 +3105,18 @@ async fn set_image(app: &App, name: &str, worker: bool, to: &str) -> anyhow::Res
     let current = hermes_image(&item);
     let image = hermes_image_ref(&current, &tag);
     let (_, _, cname) = container_resources(&item);
+    let stats = stats_image(app).await;
+    let stats_ref = stats_image_for_rollout(&item, &stats);
     sts_api
         .patch(
             name,
             &PatchParams::default(),
-            &Patch::Strategic(image_rollout_patch(&cname, &image, &rfc3339_utc_now())),
+            &Patch::Strategic(image_rollout_patch(
+                &cname,
+                &image,
+                &rfc3339_utc_now(),
+                stats_ref,
+            )),
         )
         .await?;
     Ok(())
@@ -3797,6 +3842,7 @@ mod tests {
             "hermes",
             "docker.io/nousresearch/hermes-agent:v1.0.8",
             "2026-12-21T18:00:00Z",
+            None,
         );
         assert_eq!(
             img["spec"]["template"]["spec"]["containers"][0]["image"],
@@ -3809,6 +3855,23 @@ mod tests {
         assert_eq!(
             img["spec"]["template"]["metadata"]["annotations"]["kubectl.kubernetes.io/restartedAt"],
             "2026-12-21T18:00:00Z"
+        );
+        let with_stats = image_rollout_patch(
+            "hermes",
+            "docker.io/nousresearch/hermes-agent:v1.0.8",
+            "2026-12-21T18:00:00Z",
+            Some("harbor.dataknife.net/library/bolster-operator:e1263aec"),
+        );
+        let names: Vec<_> = with_stats["spec"]["template"]["spec"]["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["hermes", "stats"]);
+        assert_eq!(
+            with_stats["spec"]["template"]["spec"]["containers"][1]["image"],
+            "harbor.dataknife.net/library/bolster-operator:e1263aec"
         );
     }
 
@@ -4152,6 +4215,49 @@ mod tests {
             Some("harbor.dataknife.net/library/bolster-operator:latest"),
             true
         ));
+    }
+
+    #[test]
+    fn stats_sidecar_updates_when_space_is_stopped() {
+        let old_img = "harbor.dataknife.net/library/bolster-operator:0f365287";
+        let new = "harbor.dataknife.net/library/bolster-operator:e1263aec";
+        assert!(stats_sidecar_should_patch(Some(old_img), true, new, 0));
+        assert!(!stats_sidecar_should_patch(Some(old_img), true, new, 1));
+        assert!(stats_sidecar_should_patch(None, true, new, 1));
+        assert!(!stats_sidecar_should_patch(Some(old_img), true, old_img, 0));
+    }
+
+    #[test]
+    fn stats_rollout_skips_sts_without_data_volume() {
+        let no_data = serde_json::from_value(json!({
+            "spec": { "template": { "spec": { "containers": [{ "name": "hermes", "image": "x" }] } } }
+        }))
+        .unwrap();
+        let with_data = gateway_sts_json_with_claims(
+            json!([{ "name": "config", "configMap": { "name": GATEWAY_CONFIG_CM } }]),
+            json!([{
+                "metadata": { "name": "data" },
+                "spec": {
+                    "accessModes": ["ReadWriteMany"],
+                    "storageClassName": "nfs-client",
+                    "resources": { "requests": { "storage": "20Gi" } }
+                }
+            }]),
+        );
+        let img = "harbor.dataknife.net/library/bolster-operator:e1263aec";
+        assert_eq!(stats_image_for_rollout(&no_data, img), None);
+        assert_eq!(stats_image_for_rollout(&with_data, img), None);
+        let mut v = serde_json::to_value(&with_data).unwrap();
+        inject_stats_sidecar(&mut v, img);
+        let with_stats: StatefulSet = serde_json::from_value(v).unwrap();
+        assert_eq!(stats_image_for_rollout(&with_stats, img), Some(img));
+        assert_eq!(
+            stats_image_for_rollout(
+                &with_stats,
+                "harbor.dataknife.net/library/bolster-operator:latest"
+            ),
+            None
+        );
     }
 
     #[test]
