@@ -2195,6 +2195,14 @@ fn stats_sidecar_should_patch(
     replicas == 0 && stats_now != Some(desired)
 }
 
+fn stats_image_for_rollout<'a>(item: &StatefulSet, discovered: &'a str) -> Option<&'a str> {
+    if sts_has_data_volume(item) && usable_stats_image(discovered) {
+        Some(discovered)
+    } else {
+        None
+    }
+}
+
 fn pick_usable_image<I>(imgs: I) -> Option<String>
 where
     I: IntoIterator<Item = String>,
@@ -3095,7 +3103,7 @@ async fn set_image(app: &App, name: &str, worker: bool, to: &str) -> anyhow::Res
     let image = hermes_image_ref(&current, &tag);
     let (_, _, cname) = container_resources(&item);
     let stats = stats_image(app).await;
-    let stats_ref = usable_stats_image(&stats).then_some(stats.as_str());
+    let stats_ref = stats_image_for_rollout(&item, &stats);
     sts_api
         .patch(
             name,
@@ -4214,6 +4222,35 @@ mod tests {
         assert!(!stats_sidecar_should_patch(Some(old_img), true, new, 1));
         assert!(stats_sidecar_should_patch(None, true, new, 1));
         assert!(!stats_sidecar_should_patch(Some(old_img), true, old_img, 0));
+    }
+
+    #[test]
+    fn stats_rollout_skips_sts_without_data_volume() {
+        let no_data = serde_json::from_value(json!({
+            "spec": { "template": { "spec": { "containers": [{ "name": "hermes", "image": "x" }] } } }
+        }))
+        .unwrap();
+        let with_data = gateway_sts_json_with_claims(
+            json!([{ "name": "config", "configMap": { "name": GATEWAY_CONFIG_CM } }]),
+            json!([{
+                "metadata": { "name": "data" },
+                "spec": {
+                    "accessModes": ["ReadWriteMany"],
+                    "storageClassName": "nfs-client",
+                    "resources": { "requests": { "storage": "20Gi" } }
+                }
+            }]),
+        );
+        let img = "harbor.dataknife.net/library/bolster-operator:e1263aec";
+        assert_eq!(stats_image_for_rollout(&no_data, img), None);
+        assert_eq!(stats_image_for_rollout(&with_data, img), Some(img));
+        assert_eq!(
+            stats_image_for_rollout(
+                &with_data,
+                "harbor.dataknife.net/library/bolster-operator:latest"
+            ),
+            None
+        );
     }
 
     #[test]
