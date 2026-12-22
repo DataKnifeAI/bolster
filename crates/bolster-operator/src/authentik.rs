@@ -120,6 +120,15 @@ impl Client {
     }
 
     pub async fn ensure(&self, desired: &OidcDesired) -> Result<Ensured, Error> {
+        // Group-gated apps (director) must not create a public PKCE client
+        // before the group exists — Authentik with no bindings fail-opens.
+        for name in &desired.allowed_groups {
+            let name = name.trim();
+            self.find_group(name)
+                .await?
+                .ok_or_else(|| Error::MissingGroup(name.to_string()))?;
+        }
+
         let flows = self.resolve_flows().await?;
         let mappings = self.resolve_scope_mappings().await?;
         let signing_key = self.resolve_signing_key().await?;
@@ -369,6 +378,48 @@ impl Client {
             bound.push(name.clone());
         }
         Ok(bound)
+    }
+
+    pub async fn user_in_group(&self, username: &str, group_name: &str) -> Result<bool, Error> {
+        let Some(listed) = self.find_user(username).await? else {
+            return Ok(false);
+        };
+        let user: User = self
+            .json(
+                reqwest::Method::GET,
+                &format!("/api/v3/core/users/{}/", listed.pk),
+                None,
+            )
+            .await?;
+        let Some(group) = self.find_group(group_name).await? else {
+            return Err(Error::MissingGroup(group_name.to_string()));
+        };
+        Ok(user.groups.iter().any(|g| pk_key(g) == pk_key(&group.pk)))
+    }
+
+    async fn drop_director_oidc(&self) -> Result<(), Error> {
+        let slug = DIRECTOR_APP_SLUG;
+        let app = self.find_application(slug).await?;
+        let provider_pk = app.as_ref().and_then(|a| a.provider);
+        if app.is_some() {
+            self.delete_ok(&format!("/api/v3/core/applications/{slug}/"))
+                .await?;
+            tracing::warn!(
+                slug,
+                "dropped director Authentik application; group missing"
+            );
+        }
+        if let Some(pk) = provider_pk {
+            self.delete_ok(&format!("/api/v3/providers/oauth2/{pk}/"))
+                .await?;
+        }
+        if let Some(p) = self.find_provider(DIRECTOR_CLIENT_ID).await? {
+            if Some(p.pk) != provider_pk {
+                self.delete_ok(&format!("/api/v3/providers/oauth2/{}/", p.pk))
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     async fn find_group(&self, name: &str) -> Result<Option<Group>, Error> {
@@ -661,6 +712,8 @@ struct Application {
 struct User {
     pk: i32,
     username: String,
+    #[serde(default)]
+    groups: Vec<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -681,6 +734,14 @@ struct Group {
 
 fn default_true() -> bool {
     true
+}
+
+fn pk_key(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => v.to_string(),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -739,9 +800,15 @@ pub fn director_desired(group: &str) -> Result<OidcDesired, Error> {
 }
 
 /// Operator-owned director SSO app. Group-gated. Does not create users or groups.
+/// Missing group: drop a leftover unbound director app, then error.
 pub async fn ensure_director(group: &str) -> Result<Ensured, Error> {
     let client = Client::from_env()?;
-    client.ensure(&director_desired(group)?).await
+    let desired = director_desired(group)?;
+    if client.find_group(group.trim()).await?.is_none() {
+        client.drop_director_oidc().await?;
+        return Err(Error::MissingGroup(group.trim().to_string()));
+    }
+    client.ensure(&desired).await
 }
 
 /// Director Request space / extra-space reconcile. Env token, no secrets on argv.
@@ -1428,5 +1495,68 @@ mod tests {
         assert_eq!(d.allowed_groups, vec!["dataknife".to_string()]);
         assert!(director_desired("").is_err());
         assert!(director_desired("  ").is_err());
+    }
+
+    #[tokio::test]
+    async fn ensure_does_not_create_app_when_group_missing() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/groups/"))
+            .respond_with(list(json!([])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/core/applications/"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v3/providers/oauth2/"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        let err = client
+            .ensure(&director_desired("dataknife").unwrap())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::MissingGroup(g) if g == "dataknife"));
+    }
+
+    #[tokio::test]
+    async fn user_in_group_matches_pk() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/users/"))
+            .respond_with(list(json!([{ "pk": 3, "username": "lee" }])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/users/3/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "pk": 3,
+                "username": "lee",
+                "groups": ["grp-uuid"]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/v3/core/groups/"))
+            .respond_with(list(json!([{ "pk": "grp-uuid", "name": "dataknife" }])))
+            .mount(&server)
+            .await;
+
+        let client = Client::new(server.uri(), "token").unwrap();
+        assert!(client.user_in_group("lee", "dataknife").await.unwrap());
+        assert!(!client.user_in_group("dad", "dataknife").await.unwrap());
+    }
+
+    #[test]
+    fn pk_key_normalizes_uuid_and_int() {
+        assert_eq!(pk_key(&json!("abc")), "abc");
+        assert_eq!(pk_key(&json!(7)), "7");
     }
 }

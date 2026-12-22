@@ -111,6 +111,27 @@ pub(super) async fn auth_callback(
             return redirect_sso_err();
         }
     };
+    let group = app.director_group.trim();
+    if group.is_empty() {
+        return redirect_sso_err();
+    }
+    match crate::authentik::Client::from_env() {
+        Ok(client) => match client.user_in_group(&user, group).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!("director SSO denied: user not in group");
+                return redirect_sso_err();
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "director SSO group check failed");
+                return redirect_sso_err();
+            }
+        },
+        Err(err) => {
+            tracing::warn!(error = %err, "director SSO group check failed");
+            return redirect_sso_err();
+        }
+    }
     let Some(cookie) = mint_session(&app.session_secret, &user, now_secs()) else {
         return redirect_sso_err();
     };
@@ -166,7 +187,7 @@ pub(super) async fn deny_space(app: &App, sess: &Session, name: &str) -> Option<
 }
 
 fn redirect_sso_err() -> Response {
-    (StatusCode::FOUND, [(LOCATION, "/?error=sso")]).into_response()
+    found_with_cookies("/?error=sso", &[clear_cookie(PKCE_COOKIE)])
 }
 
 fn found_with_cookies(loc: &'static str, cookies: &[String]) -> Response {
@@ -244,5 +265,8 @@ mod tests {
         assert!(d.allowed_users.is_empty());
         assert_eq!(d.allowed_groups, vec!["dataknife".to_string()]);
         assert!(director_desired("").is_err());
+        let src = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/director_sso.rs"));
+        assert!(src.contains("user_in_group"));
+        assert!(src.contains("clear_cookie(PKCE_COOKIE)"));
     }
 }
