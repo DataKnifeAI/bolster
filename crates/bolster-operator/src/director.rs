@@ -2171,6 +2171,13 @@ fn usable_stats_image(img: &str) -> bool {
     matches!(name.rsplit_once(':'), Some((_, tag)) if !tag.is_empty() && tag != "latest")
 }
 
+/// Recycle the space pod only when stats is missing, `:latest`, or
+/// `shareProcessNamespace` is off. An older digest stays put so an
+/// operator image roll does not restart Hermes.
+fn stats_sidecar_needs_roll(stats_now: Option<&str>, share: bool) -> bool {
+    !share || !usable_stats_image(stats_now.unwrap_or(""))
+}
+
 fn pick_usable_image<I>(imgs: I) -> Option<String>
 where
     I: IntoIterator<Item = String>,
@@ -2286,7 +2293,7 @@ async fn ensure_space_stats(app: &App) {
         let share = tpl.and_then(|p| p.share_process_namespace).unwrap_or(false);
         if has_data
             && usable_stats_image(&image)
-            && (stats_now.as_deref() != Some(image.as_str()) || !share)
+            && stats_sidecar_needs_roll(stats_now.as_deref(), share)
         {
             let Ok(mut v) = serde_json::to_value(&item) else {
                 continue;
@@ -4128,6 +4135,23 @@ mod tests {
             "harbor.dataknife.net/library/bolster-operator"
         ));
         assert!(!usable_stats_image(""));
+    }
+
+    #[test]
+    fn stats_sidecar_keeps_older_digest_when_share_is_on() {
+        assert!(!stats_sidecar_needs_roll(
+            Some("harbor.dataknife.net/library/bolster-operator:0f365287"),
+            true
+        ));
+        assert!(stats_sidecar_needs_roll(
+            Some("harbor.dataknife.net/library/bolster-operator:0f365287"),
+            false
+        ));
+        assert!(stats_sidecar_needs_roll(None, true));
+        assert!(stats_sidecar_needs_roll(
+            Some("harbor.dataknife.net/library/bolster-operator:latest"),
+            true
+        ));
     }
 
     #[test]
