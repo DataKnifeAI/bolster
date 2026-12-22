@@ -80,7 +80,7 @@ mod tests {
         assert!(HTML.contains("inspectTitle"));
         assert!(HTML.contains("p.killable"));
         assert!(HTML.contains("\"Hermes \" + h"));
-        assert!(HTML.contains("<td>${displayName(s)}</td>"));
+        assert!(HTML.contains("data-audit=\"${esc(x.name)}\""));
         assert!(HTML.contains("obj.diskCap || t.disk"));
         assert!(!HTML.contains("Hermes - "));
         assert!(!HTML.contains("return s.hash || s.name;"));
@@ -183,5 +183,25 @@ mod tests {
         assert!(!HTML.contains("function ssoFramedIdp"));
         assert!(!HTML.contains("let signedIn = true;"));
         assert!(!HTML.contains("const me = \"lee\";"));
+    }
+
+    #[test]
+    fn chrome_phone_is_list_then_inspect() {
+        assert!(HTML.contains("viewport-fit=cover"));
+        assert!(HTML.contains("class=\"dock\""));
+        assert!(HTML.contains("html.phone-inspect"));
+        assert!(HTML.contains("data-back"));
+        assert!(HTML.contains("overflow-x: clip"));
+        assert!(HTML.contains("\"back plus title who\""));
+        assert!(HTML.contains(".who .tag { display: none; }"));
+        assert!(HTML.contains("class=\"audit-tools\""));
+        assert!(HTML.contains("class=\"audit-req\""));
+        assert!(HTML.contains("s ? inspect(s, true)"));
+        assert!(HTML.contains("data-audit=\"${esc(x.name)}\""));
+        assert!(HTML.contains("data-for=\"${s ? esc(s.name) : \"\"}\""));
+        assert!(!HTML.contains("data-audit=\"${x.name}\""));
+        assert!(!HTML.contains("class=\"audit-table\""));
+        assert!(!HTML.contains("const MOCK"));
+        assert!(!HTML.contains("MOCK_SEED"));
     }
 }

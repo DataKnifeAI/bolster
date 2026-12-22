@@ -3,7 +3,7 @@
 <html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Bolster · Director</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -306,8 +306,6 @@
     letter-spacing: 0.06em; text-transform: uppercase; font-size: 16px;
   }
   .reqs { margin: 0 0 28px; }
-  .audit-table { width: 100%; }
-  .audit-table td:last-child, .reqs td:last-child { white-space: nowrap; width: 1%; }
   .procs { margin: 18px 0 8px; max-width: 720px; }
   .procs h4 {
     margin: 0 0 8px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
@@ -462,19 +460,109 @@
     transform: rotate(-45deg); transition: transform .15s;
   }
   details.adv[open] > summary::before { transform: rotate(45deg); }
+  .dock {
+    display: none;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    background: var(--chrome);
+    border-top: 1px solid var(--border);
+    padding: 4px 6px calc(6px + env(safe-area-inset-bottom));
+    justify-content: space-around;
+    gap: 2px;
+  }
+  .dock button {
+    display: flex; flex: 1; min-height: 44px; min-width: 44px;
+    flex-direction: column; gap: 2px; justify-content: center;
+    background: transparent; border: 0; border-radius: var(--radius);
+    font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase;
+    font-weight: 600; color: var(--muted);
+  }
+  .dock button svg { width: 18px; height: 18px; }
+  .dock button[aria-current="page"] { color: var(--foreground); background: var(--card); }
+  html:not(.authed) .dock { display: none; }
+  html:not(.admin) .dock .admin { display: none; }
+  #audit .audit-tools { padding: 8px 8px 4px; display: grid; gap: 8px; }
+  #audit .audit-tools select {
+    width: 100%; min-height: 32px; padding: 4px 8px;
+    background: var(--input); border: 1px solid var(--border); border-radius: var(--radius);
+  }
+  #audit .audit-req {
+    margin: 4px 8px 8px; padding: 10px 12px;
+    border: 1px solid var(--border); border-radius: var(--radius);
+    display: grid; gap: 6px;
+  }
+  #audit .list .reqs, #audit .list details.adv { margin: 12px 8px 20px; }
+  #audit .list .fields { max-width: none; }
+  #audit .row .m { flex-wrap: wrap; }
   @media (max-width: 860px) {
     .app { grid-template-columns: 1fr; }
     aside { display: none; }
-    .spaces { grid-template-columns: 1fr; }
-    .list {
-      position: sticky; top: 0; z-index: 2;
-      display: flex; gap: 4px; overflow-x: auto;
-      background: var(--background);
-      border-right: 0; border-bottom: 1px solid var(--border);
-      padding: 4px 4px 8px;
+    html.authed .dock { display: flex; }
+    .pagehead {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "back plus title who"
+        "lede lede lede lede";
+      align-items: center;
+      padding: 10px 12px 12px;
+      gap: 6px 8px;
     }
-    .row { width: auto; min-width: 140px; margin: 0; flex: none; }
-    .toast { left: 16px; }
+    .pagehead > [data-back] { grid-area: back; }
+    .pagehead > [data-request],
+    .pagehead > [data-spin] { grid-area: plus; }
+    .pagehead h1 {
+      grid-area: title;
+      font-size: 18px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pagehead p {
+      grid-area: lede;
+      margin: 0;
+      min-width: 0;
+      flex: none;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .pagehead .head-end {
+      grid-area: who;
+      margin-left: 0;
+      min-width: 0;
+    }
+    .who { gap: 4px; }
+    .who .tag { display: none; }
+    .pagehead .btn.icon { min-width: 44px; min-height: 44px; }
+    html.phone-inspect .pagehead p,
+    html.phone-inspect .pagehead > [data-request],
+    html.phone-inspect .pagehead > [data-spin] { display: none; }
+    .spaces { grid-template-columns: 1fr; min-height: 0; }
+    .list {
+      position: static; overflow: auto;
+      border-right: 0; padding: 8px;
+    }
+    .row { width: 100%; min-height: 44px; margin: 0 0 4px; }
+    html:not(.phone-inspect) .pane .inspect { display: none; }
+    html.phone-inspect .pane .list { display: none; }
+    html.phone-inspect .pane .inspect {
+      display: block; padding: 16px 14px 96px;
+    }
+    .toast { left: 12px; right: 12px; bottom: calc(64px + env(safe-area-inset-bottom)); }
+    main { min-height: 100dvh; padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+    html, body, .app, main, .pane, .wrap { overflow-x: clip; max-width: 100%; }
+    .size-row, .size-row .cur { white-space: normal; max-width: 100%; }
+    .actions, .actions .pack, table .pack { flex-wrap: wrap; }
+    .wrap { padding: 16px 14px 96px; max-width: 100%; box-sizing: border-box; }
+    .stats { grid-template-columns: 1fr; }
+    .usage { grid-template-columns: 1fr; }
+    .panel .cols { grid-template-columns: 1fr; }
+    .btn, .prov-row, .field select, .field input { min-height: 44px; }
+    .sizes { grid-template-columns: 5.5rem repeat(3, minmax(0, 1fr)); width: 100%; }
+    .sizes input { width: 100%; min-height: 44px; }
+    .modal { padding: 12px; align-items: flex-end; }
+    .sheet { width: 100%; border-radius: 16px 16px 8px 16px; }
+    #audit .audit-tools select { min-height: 44px; }
   }
 
   html:not(.authed) .nav-group.admin { display: none; }
@@ -572,6 +660,24 @@
     <section id="fleet" class="pane"></section>
   </main>
 </div>
+<nav class="dock" aria-label="Director">
+  <button type="button" data-tab="spaces" aria-current="page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>
+    Spaces
+  </button>
+  <button type="button" data-tab="models">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M4 8h16M4 16h16"/></svg>
+    Models
+  </button>
+  <button type="button" class="admin" data-tab="audit">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
+    Audit
+  </button>
+  <button type="button" class="admin" data-tab="fleet">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>
+    Fleet
+  </button>
+</nav>
 <div class="toast" id="toast"></div>
 <div id="chart-tip"></div>
 <div class="modal" id="oauth" role="dialog" aria-modal="true" aria-labelledby="oauth-title"></div>
@@ -1013,6 +1119,7 @@ function setTheme(mode, announce) {
   if (announce) toast(mode === "auto" ? "auto · " + resolvedTheme() : mode + " blue");
 }
 function showTab(id) {
+  document.documentElement.classList.remove("phone-inspect");
   document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === id));
   document.querySelectorAll("nav button[data-tab]").forEach(b => {
     if (b.dataset.tab === id) b.setAttribute("aria-current", "page");
@@ -1499,15 +1606,20 @@ function heads(force) {
   };
   const [h, p] = titles[tab];
   const busy = tab === "spaces" && createInFlight();
-  const key = [tab, busy].join("|");
+  const phoneInspect = window.matchMedia("(max-width: 860px)").matches
+    && document.documentElement.classList.contains("phone-inspect");
+  const key = [tab, busy, phoneInspect ? "back" : ""].join("|");
   if (!force && heads._key === key) return;
   heads._key = key;
+  const back = phoneInspect
+    ? `<button type="button" class="btn icon" data-back="1" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 5l-8 7 8 7"/></svg></button>`
+    : "";
   const plus = tab === "spaces"
     ? `<button type="button" class="btn primary icon${busy ? " busy" : ""}" ${busy ? "disabled" : ""} data-request="1" aria-label="${busy ? "Creating space" : "Create Space"}">${busy ? ic.spin : ic.plus}</button>`
     : tab === "fleet"
       ? `<button type="button" class="btn primary icon" data-spin="1" aria-label="Spin worker">${ic.plus}</button>`
       : "";
-  $("head").innerHTML = `${plus}<h1>${h}</h1><p>${p}</p><div class="head-end">${headStatus()}</div>`;
+  $("head").innerHTML = `${back}${plus}<h1>${h}</h1><p>${p}</p><div class="head-end">${headStatus()}</div>`;
 }
 function modelSelect(s) {
   const p = provider(s.llm && s.llm.id);
@@ -1922,83 +2034,78 @@ function renderAudit() {
   if (fold) auditTplOpen = fold.open;
   const rows = spaces.filter(s => s.kind !== "template" && (auditFilter === "all" || s.phase === auditFilter));
   const pending = sizeReqs.filter(r => r.status === "pending");
-  $("audit").innerHTML = `
-    <div class="wrap">
-      <h4 class="audit-h">Spaces</h4>
-      <div class="size-row" style="margin:0 0 12px">
-        <span class="cur">Hermes <b class="mono">${esc(resolveHermes())}</b>${hermesChannel === "latest" ? " · latest" : " · override"}${spaces.filter(imageDrift).length ? ` · ${spaces.filter(imageDrift).length} update available` : " · all current"}</span>
-        ${spaces.filter(imageDrift).length ? `<button type="button" class="btn primary icon" data-image-all-ask="1" aria-label="Update all">${ic.get}</button>` : ""}
-      </div>
-      <table class="audit-table">
-        <thead><tr><th>Name</th><th>Owner</th><th>Size</th><th>Image</th><th>Phase</th><th>Last</th><th></th></tr></thead>
-        <tbody>
-          ${rows.map(s => {
-            const stopped = s.phase === "stopped";
-            return `<tr>
-            <td>${displayName(s)}</td>
-            <td class="mono">${s.owner || "—"}</td>
-            <td class="mono">${s.size}</td>
-            <td class="mono">${esc(imageTag(s.image))}${imageDrift(s) ? " → " + esc(resolveHermes()) : ""}</td>
-            <td><span class="st ${s.phase}">${s.phase}</span></td>
-            <td>${s.last}</td>
-            <td>
-              <div class="pack">
-                <button type="button" class="btn icon ${stopped ? "start" : "stop"}" ${s.owner ? "" : "disabled"} data-${stopped ? "toggle" : "stop"}="${s.name}" data-kind="space" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
-                <button type="button" class="btn danger icon" data-delete="${s.name}" data-kind="space" aria-label="Delete">${ic.trash}</button>
-                <button type="button" class="btn icon" data-audit-detail="${s.name}" aria-label="Details">${ic.more}</button>
-              </div>
-            </td>
-          </tr>`;
-          }).join("") || '<tr><td colspan="7" class="empty">No spaces yet</td></tr>'}
-        </tbody>
-      </table>
-      <div class="audit-foot">
-        <select data-audit-filter aria-label="Filter">
-          ${["all","running","unclaimed","stopped"].map(f =>
-            `<option value="${f}" ${auditFilter===f?"selected":""}>${f}</option>`).join("")}
-        </select>
-      </div>
-      <div class="reqs">
-        <h4 class="audit-h">Requests</h4>
-        ${pending.length ? `<table>
-          <thead><tr><th>Who</th><th>Target</th><th>From</th><th>To</th><th></th></tr></thead>
-          <tbody>
-            ${pending.map(r => `<tr>
-              <td class="mono">${r.by}</td>
-              <td>${r.kind} · ${r.name}</td>
-              <td class="mono">${r.from}</td>
-              <td class="mono">${r.to}</td>
-              <td>
-                <div class="pack">
-                  <button type="button" class="btn start icon" data-size-ok="${r.id}" aria-label="Approve">${ic.check}</button>
-                  <button type="button" class="btn stop icon" data-size-no="${r.id}" aria-label="Deny">${ic.x}</button>
-                </div>
-              </td>
-            </tr>`).join("")}
-          </tbody>
-        </table>` : `<p class="note" style="margin:0">No pending requests.</p>`}
-      </div>
-      <details class="adv"${auditTplOpen ? " open" : ""}>
-        <summary>Template settings</summary>
-        <div class="adv-body">
-          <p class="note" style="margin:0">Each size is the hard limit. Requests start at 1 CPU / 2Gi for every size. Hermes defaults to the latest stable tag at create. Save on edit.</p>
-          <form data-sizes class="fields" style="max-width:36rem">
-            <div class="field wide"><label>Hermes</label>
-              <select name="hermes">${hermesSelect()}</select>
-            </div>
-            ${SIZE_ORDER.map((id, i) => {
-              const t = templates[id];
-              const cap = id.charAt(0).toUpperCase() + id.slice(1);
-              return `${i ? `<i class="sizes-rule"></i>` : ""}
-              <h4 class="sizes-lab" style="margin:${i ? "0" : "4px 0 0"}">${cap}</h4>
-              <div class="field"><label>CPU limit</label><input name="${id}-cpu" value="${t.cpu}"></div>
-              <div class="field"><label>Memory limit</label><input name="${id}-mem" value="${t.mem}"></div>
-              <div class="field"><label>Disk</label><input name="${id}-disk" value="${t.disk}"></div>`;
-            }).join("")}
-          </form>
+  const s = rows.find(x => x.name === auditPick) || rows[0];
+  if (s) auditPick = s.name;
+  const drifted = spaces.filter(imageDrift);
+  const pane = $("audit");
+  const prev = pane.querySelector(".inspect");
+  const folds = captureFolds(prev);
+  const scroll = prev ? prev.scrollTop : 0;
+  const sub = (x) => {
+    const bits = [x.owner || "—", x.size, imageTag(x.image) || "—"];
+    const live = spaceSub(x);
+    if (live) bits.push(live);
+    else if (imageDrift(x)) bits.push("update available");
+    return bits.join(" · ");
+  };
+  pane.innerHTML = `
+    <div class="spaces">
+      <div class="list">
+        <div class="audit-tools">
+          <div class="size-row" style="margin:0">
+            <span class="cur">Hermes <b class="mono">${esc(resolveHermes())}</b>${hermesChannel === "latest" ? " · latest" : " · override"}${drifted.length ? ` · ${drifted.length} update available` : " · all current"}</span>
+            ${drifted.length ? `<button type="button" class="btn primary icon" data-image-all-ask="1" aria-label="Update all">${ic.get}</button>` : ""}
+          </div>
+          <select data-audit-filter aria-label="Filter">
+            ${["all","running","unclaimed","stopped"].map(f =>
+              `<option value="${f}" ${auditFilter===f?"selected":""}>${f}</option>`).join("")}
+          </select>
         </div>
-      </details>
+        ${rows.map(x => `
+          <button type="button" class="row" aria-selected="${s && x.name === s.name}" data-audit="${esc(x.name)}">
+            <div>
+              <div class="n">${phaseDot(x.phase, x)}${displayName(x)}</div>
+              <div class="m">${esc(sub(x))}</div>
+            </div>
+          </button>`).join("") || '<div class="empty">No spaces yet</div>'}
+        <div class="reqs">
+          <h4 class="audit-h">Requests</h4>
+          ${pending.length ? pending.map(r => `
+            <div class="audit-req">
+              <div class="n">${esc(r.kind)} · ${esc(r.name)}</div>
+              <div class="m">${esc(r.by)} · ${esc(r.from)} → ${esc(r.to)}</div>
+              <div class="pack">
+                <button type="button" class="btn start icon" data-size-ok="${r.id}" aria-label="Approve">${ic.check}</button>
+                <button type="button" class="btn stop icon" data-size-no="${r.id}" aria-label="Deny">${ic.x}</button>
+              </div>
+            </div>`).join("") : `<p class="note" style="margin:0">No pending requests.</p>`}
+        </div>
+        <details class="adv"${auditTplOpen ? " open" : ""}>
+          <summary>Template settings</summary>
+          <div class="adv-body">
+            <p class="note" style="margin:0">Each size is the hard limit. Requests start at 1 CPU / 2Gi for every size. Hermes defaults to the latest stable tag at create. Save on edit.</p>
+            <form data-sizes class="fields">
+              <div class="field wide"><label>Hermes</label>
+                <select name="hermes">${hermesSelect()}</select>
+              </div>
+              ${SIZE_ORDER.map((id, i) => {
+                const t = templates[id];
+                const cap = id.charAt(0).toUpperCase() + id.slice(1);
+                return `${i ? `<i class="sizes-rule"></i>` : ""}
+                <h4 class="sizes-lab" style="margin:${i ? "0" : "4px 0 0"}">${cap}</h4>
+                <div class="field"><label>CPU limit</label><input name="${id}-cpu" value="${t.cpu}"></div>
+                <div class="field"><label>Memory limit</label><input name="${id}-mem" value="${t.mem}"></div>
+                <div class="field"><label>Disk</label><input name="${id}-disk" value="${t.disk}"></div>`;
+              }).join("")}
+            </form>
+          </div>
+        </details>
+      </div>
+      <div class="inspect" data-for="${s ? esc(s.name) : ""}" data-phase="${s ? esc(s.phase) : ""}">${s ? inspect(s, true) : '<p class="note">No spaces on this cluster yet.</p>'}</div>
     </div>`;
+  const box = pane.querySelector(".inspect");
+  applyFolds(box, folds);
+  if (box) box.scrollTop = scroll;
 }
 function workerForm(w, isNew) {
   const cls = WORKER_CLASSES.map(c => `<option value="${c.id}" ${w.klass===c.id?"selected":""}>${c.title}</option>`).join("");
@@ -2300,7 +2407,7 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-back],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
     return;
@@ -2309,8 +2416,17 @@ document.body.addEventListener("click", (e) => {
   else if (t.dataset.logout) logout();
   else if (t.dataset.signin) signin();
   else if (t.dataset.tab) { if (!signedIn) { toast("sign in first"); return; } showTab(t.dataset.tab); }
-  else if (t.dataset.pick) { selected = t.dataset.pick; render(); }
-  else if (t.dataset.audit) { auditPick = t.dataset.audit; render(); }
+  else if (t.dataset.back) { document.documentElement.classList.remove("phone-inspect"); heads(true); render(); }
+  else if (t.dataset.pick) {
+    selected = t.dataset.pick;
+    if (window.matchMedia("(max-width: 860px)").matches) document.documentElement.classList.add("phone-inspect");
+    render();
+  }
+  else if (t.dataset.audit) {
+    auditPick = t.dataset.audit;
+    if (window.matchMedia("(max-width: 860px)").matches) document.documentElement.classList.add("phone-inspect");
+    render();
+  }
   else if (t.dataset.filter) { auditFilter = t.dataset.filter; render(); }
   else if (t.dataset.toggle) toggle(t.dataset.toggle);
   else if (t.dataset.stopConfirm) {
@@ -2320,7 +2436,11 @@ document.body.addEventListener("click", (e) => {
   }
   else if (t.dataset.stop) confirmStop(t.dataset.kind || "space", t.dataset.stop);
   else if (t.dataset.spin) createWorkerSheet();
-  else if (t.dataset.wPick) { selectedWorker = t.dataset.wPick; render(); }
+  else if (t.dataset.wPick) {
+    selectedWorker = t.dataset.wPick;
+    if (window.matchMedia("(max-width: 860px)").matches) document.documentElement.classList.add("phone-inspect");
+    render();
+  }
   else if (t.dataset.wStart) toggleWorker(t.dataset.wStart);
   else if (t.dataset.rep) {
     const w = workers.find(x => x.name === t.dataset.rep);
