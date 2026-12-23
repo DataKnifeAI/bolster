@@ -3935,6 +3935,32 @@ mod tests {
     }
 
     #[test]
+    fn extra_space_config_keeps_edge_tts_after_model_strip() {
+        let src = include_str!("../../../deploy/nprd-apps/configmap.yaml");
+        let yaml = src
+            .split_once("config.yaml: |")
+            .expect("overlay config.yaml")
+            .1;
+        assert!(
+            yaml.contains("tts:\n      provider: edge"),
+            "overlay clone template must enable Edge TTS"
+        );
+        assert!(
+            yaml.contains("voice:\n      auto_tts: true"),
+            "overlay clone template must auto-speak replies"
+        );
+        let out = strip_cloned_model(&space_config_yaml(
+            yaml,
+            "https://abcde.hermes.dataknife.net",
+        ));
+        assert!(out.contains("tts:"));
+        assert!(out.contains("provider: edge"));
+        assert!(out.contains("auto_tts: true"));
+        assert!(!out.contains("provider: xai-oauth"));
+        assert!(!out.contains("elevenlabs:"));
+    }
+
+    #[test]
     fn strip_cloned_model_keeps_nested_model_key() {
         let src = concat!(
             "    webapp:\n",
