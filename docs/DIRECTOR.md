@@ -39,9 +39,8 @@ slug, `client_id`, Ingress host, or `metadata.name`.
 
 | Pane | Who | Actions |
 |------|-----|---------|
-| Spaces | signed-in user | Request space, inspect packs, start/stop, delete, request-increase |
-| Models | owner | device-code OAuth attach, then default model for that provider |
-| Audit | admin | Spaces table, Requests, Limit + small/medium/large templates |
+| Spaces | signed-in user | Own spaces only, inspect packs, start/stop, delete, request-increase, TTS |
+| Audit | admin | Everyone's spaces, compact size select, Requests |
 | Fleet | admin | Unattended workers (spin / start / stop / delete); size under Settings |
 
 Request binds `preferred_username` immediately. No Claim control. One director
@@ -63,7 +62,10 @@ touched. Overlay STS `gateway` is the clone template (`replicas:
 0`); overlay does not publish a Slice 0 Ingress. GitLab `deploy-gateway`
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.
-Models attach is Hermes Web on that space; director reads `model.provider` /
+Inspect TTS (`PUT /api/spaces/{name}/tts`) writes `{name}-config` `tts:` /
+`voice.auto_tts` and remounts that space. API keys stay off the list payload
+(`has_key` only). First-time model setup is Hermes Web; Advanced has Reset
+Model. Director reads `model.provider` /
 `model.default` from `{name}-config` and can PUT the default. One OpenAI-compatible
 URL (Billet, LiteRT, llama.cpp, or any `/v1`) writes `custom:openai` plus
 `custom_providers[].base_url`; catalog is GET `{base}/models`. Inference stays

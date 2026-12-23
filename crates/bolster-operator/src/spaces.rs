@@ -763,6 +763,10 @@ pub fn disk_expands(current: &str, want: &str) -> bool {
     mem_mi(want) > mem_mi(current)
 }
 
+#[path = "tts.rs"]
+mod tts;
+pub use tts::{set_tts, tts_from_yaml, TtsSettings};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -917,5 +921,95 @@ mod tests {
         assert_eq!(parse_model(&back), ("xai".into(), "grok-4.6".into()));
         assert!(back.contains("dashboard:"));
         assert!(!back.contains("custom_providers:"));
+    }
+
+    #[test]
+    fn set_tts_writes_provider_voice_and_auto_without_echoing_key() {
+        let src = concat!(
+            "model:\n  provider: nous\n",
+            "tts:\n  provider: edge\n",
+            "voice:\n  auto_tts: true\n  auto_tts_mode: all\n",
+        );
+        let key_fixture = ["fix", "ture-key"].concat();
+        let mut patch = TtsSettings {
+            provider: "elevenlabs".into(),
+            auto_tts: true,
+            auto_tts_mode: "all".into(),
+            voice_id: "pNInz6obpgDQGcFmaJgB".into(),
+            model_id: "eleven_multilingual_v2".into(),
+            api_key: key_fixture.clone(),
+            ..TtsSettings::default()
+        };
+        let out = set_tts(src, &patch).unwrap();
+        assert!(out.contains("provider: \"elevenlabs\""));
+        assert!(out.contains("voice_id: \"pNInz6obpgDQGcFmaJgB\""));
+        assert!(out.contains("model_id: \"eleven_multilingual_v2\""));
+        assert!(out.contains(&format!("api_key: \"{key_fixture}\"")));
+        assert!(out.contains("auto_tts: true"));
+        assert!(out.contains("auto_tts_mode: all"));
+        let view = tts_from_yaml(&out);
+        assert_eq!(view.provider, "elevenlabs");
+        assert!(view.has_key);
+        assert!(view.api_key.is_empty());
+        patch.api_key.clear();
+        let kept = set_tts(&out, &patch).unwrap();
+        assert!(kept.contains(&key_fixture));
+        let colon = set_tts(
+            src,
+            &TtsSettings {
+                provider: "edge".into(),
+                voice: "note: custom".into(),
+                ..TtsSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(colon.contains("voice: \"note: custom\""));
+        assert!(set_tts(
+            src,
+            &TtsSettings {
+                provider: "nope".into(),
+                ..TtsSettings::default()
+            }
+        )
+        .is_err());
+        assert!(set_tts(
+            src,
+            &TtsSettings {
+                provider: "edge".into(),
+                voice: "bad\nid".into(),
+                ..TtsSettings::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn set_tts_keeps_overlay_indent_and_existing_voice_keys() {
+        let src = concat!(
+            "    model:\n      provider: nous\n",
+            "    tts:\n      provider: edge\n",
+            "    voice:\n      auto_tts: true\n      auto_tts_mode: all\n      extra: keep\n",
+        );
+        let out = set_tts(
+            src,
+            &TtsSettings {
+                provider: "edge".into(),
+                auto_tts: false,
+                auto_tts_mode: "voice_only".into(),
+                voice: "en-IE-EmilyNeural".into(),
+                ..TtsSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(out.contains("    tts:"));
+        assert!(out.contains("      provider: \"edge\""));
+        assert!(out.contains("      voice: \"en-IE-EmilyNeural\""));
+        assert!(out.contains("      auto_tts: false"));
+        assert!(out.contains("      auto_tts_mode: voice_only"));
+        assert!(out.contains("      extra: keep"));
+        let view = tts_from_yaml(&out);
+        assert_eq!(view.voice, "en-IE-EmilyNeural");
+        assert!(!view.auto_tts);
+        assert_eq!(view.auto_tts_mode, "voice_only");
     }
 }

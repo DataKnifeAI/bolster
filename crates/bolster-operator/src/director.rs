@@ -42,12 +42,12 @@ use crate::spaces::{
     image_tag, is_hermes_gateway_sts, is_sts_data_pvc, is_worker_sts, llm_id,
     migrate_shipped_templates, next_worker_name, openai_endpoint, openai_models_url, parse_model,
     parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for, set_model_default,
-    set_openai_compat, set_subscription, size_fits, size_from_limits, space_config_name,
-    sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION,
-    CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
-    MODEL_PINNED_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION,
-    SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET,
-    TITLE_ANNOTATION, WORKER_LABEL,
+    set_openai_compat, set_subscription, set_tts, size_fits, size_from_limits, space_config_name,
+    sts_name_from_pod, tts_from_yaml, yaml_provider, Settings, SizeReq, SizeTpl, TtsSettings,
+    BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM,
+    JOB_ANNOTATION, MODEL_PINNED_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION,
+    SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT,
+    SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -122,6 +122,7 @@ struct SpaceView {
     created: String,
     kind: String,
     llm: LlmView,
+    tts: TtsSettings,
     usage: UsageView,
     tls: TlsView,
     procs: Vec<Value>,
@@ -337,6 +338,7 @@ fn router(app: App) -> Router {
         .route("/api/spaces/{name}/size", post(apply_size))
         .route("/api/spaces/{name}/size-request", post(request_size))
         .route("/api/spaces/{name}/model", put(put_model))
+        .route("/api/spaces/{name}/tts", put(put_tts))
         .route("/api/spaces/{name}/models", get(list_space_models))
         .route("/api/spaces/{name}/models/probe", post(probe_space_models))
         .route("/api/spaces/{name}/image", put(put_space_image))
@@ -806,6 +808,21 @@ async fn apply_worker_size(
     }
 }
 
+async fn put_tts(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(name): Path<String>,
+    Json(body): Json<TtsSettings>,
+) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
+    match patch_tts(&app, &name, &body).await {
+        Ok(spaces) => spaces_ok(spaces),
+        Err(err) => fail(status_for(&err), err),
+    }
+}
+
 async fn put_model(
     State(app): State<Arc<App>>,
     Extension(sess): Extension<Session>,
@@ -982,6 +999,7 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
                 "space".into()
             },
             llm,
+            tts: tts_from_yaml(&yaml),
             usage: u,
             tls: tls.clone(),
             procs: procs.get(&name).cloned().unwrap_or_default(),
@@ -2663,6 +2681,49 @@ async fn remove_worker(app: &App, name: &str) -> anyhow::Result<Vec<WorkerView>>
     load_workers(app).await
 }
 
+async fn patch_tts(app: &App, name: &str, body: &TtsSettings) -> anyhow::Result<Vec<SpaceView>> {
+    anyhow::ensure!(name != SLICE0_NAME, "cannot patch Slice 0 gateway config");
+    let client = kube(app).await?;
+    let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
+    let item = sts_api.get(name).await?;
+    anyhow::ensure!(is_hermes_gateway_sts(&item), "{name} is not a Hermes space");
+    anyhow::ensure!(!is_worker_sts(&item), "{name} is a fleet worker");
+    let cm_api: Api<ConfigMap> = Api::namespaced(client, &app.namespace);
+    let cm_name = space_config_name(name);
+    let cm = cm_api.get(&cm_name).await?;
+    let src = cm
+        .data
+        .as_ref()
+        .and_then(|d| d.get("config.yaml"))
+        .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
+    let yaml = set_tts(src, body)?;
+    cm_api
+        .patch(
+            &cm_name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({ "data": { "config.yaml": yaml } })),
+        )
+        .await?;
+    sts_api
+        .patch(
+            name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({
+                "spec": {
+                    "template": {
+                        "metadata": {
+                            "annotations": {
+                                "kubectl.kubernetes.io/restartedAt": rfc3339_utc_now()
+                            }
+                        }
+                    }
+                }
+            })),
+        )
+        .await?;
+    load_spaces(app).await
+}
+
 async fn patch_model(app: &App, name: &str, body: &ModelBody) -> anyhow::Result<Vec<SpaceView>> {
     anyhow::ensure!(name != SLICE0_NAME, "cannot patch Slice 0 gateway config");
     let detach = is_detach_model(body);
@@ -3849,7 +3910,9 @@ mod tests {
         assert!(!HTML.contains("const me = \"lee\";"));
         assert!(!HTML.contains("const MOCK"));
         assert!(HTML.contains("function extraSpaces()"));
-        assert!(HTML.contains("isAdmin ? extraSpaces() : mine()"));
+        assert!(HTML.contains("const list = mine();"));
+        assert!(HTML.contains("const pick = mine();"));
+        assert!(!HTML.contains("isAdmin ? extraSpaces() : mine()"));
         assert!(HTML.contains("Reset Model"));
         assert!(HTML.contains("data-reset"));
         assert!(HTML.contains("JSON.stringify({ model: \"-\", provider: \"\" })"));
@@ -3858,6 +3921,16 @@ mod tests {
         assert!(!HTML.contains("function patchModels"));
         assert!(!HTML.contains("data-detach"));
         assert!(!HTML.contains("This space only."));
+        assert!(HTML.contains("<summary>TTS</summary>"));
+        assert!(HTML.contains("function ttsPanel("));
+        assert!(HTML.contains("function saveTts("));
+        assert!(HTML.contains("ttsDraft"));
+        assert!(HTML.contains("data-tts-pick"));
+        assert!(HTML.contains("en-US-AriaNeural"));
+        assert!(HTML.contains("aria-label=\"Save TTS\""));
+        assert!(HTML.contains("function sizeSelect(s)"));
+        assert!(HTML.contains("select[data-admin-size]"));
+        assert!(!HTML.contains("${admin ? sizeControls(s, true) : \"\"}"));
     }
 
     #[test]
