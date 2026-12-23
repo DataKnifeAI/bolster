@@ -215,6 +215,7 @@ mod tests {
         assert!(HTML.contains("const list = modelSpaces();"));
         assert!(HTML.contains("This space only."));
         assert!(HTML.contains("data-detach"));
+        assert!(HTML.contains("JSON.stringify({ model: \"-\", provider: \"\" })"));
         assert!(HTML.contains("from template"));
         assert!(HTML.contains("s.llm.attached"));
         assert!(!HTML.contains("const on = s.llm.id === p.id;"));

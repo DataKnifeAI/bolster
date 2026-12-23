@@ -1501,7 +1501,7 @@ fn worker_service(namespace: &str, name: &str) -> Value {
 }
 
 fn is_detach_model(body: &ModelBody) -> bool {
-    body.provider.trim().is_empty() && (body.model.trim().is_empty() || body.model.trim() == "-")
+    body.provider.trim().is_empty() && body.model.trim() == "-"
 }
 
 fn model_is_pinned(ann: &str, owner: &str, default_owner: &str, has_provider: bool) -> bool {
@@ -3851,6 +3851,7 @@ mod tests {
         assert!(HTML.contains("function modelSpaces()"));
         assert!(HTML.contains("function spaceAttached("));
         assert!(HTML.contains("data-detach"));
+        assert!(HTML.contains("JSON.stringify({ model: \"-\", provider: \"\" })"));
         assert!(HTML.contains("This space only."));
     }
 
@@ -3981,6 +3982,12 @@ mod tests {
         }));
         assert!(!is_detach_model(&ModelBody {
             model: "grok-4.6".into(),
+            provider: String::new(),
+            base_url: String::new(),
+            api_key: String::new(),
+        }));
+        assert!(!is_detach_model(&ModelBody {
+            model: String::new(),
             provider: String::new(),
             base_url: String::new(),
             api_key: String::new(),
