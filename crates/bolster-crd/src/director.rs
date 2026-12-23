@@ -204,4 +204,21 @@ mod tests {
         assert!(!HTML.contains("const MOCK"));
         assert!(!HTML.contains("MOCK_SEED"));
     }
+
+    #[test]
+    fn chrome_models_are_per_space() {
+        assert!(HTML.contains("function extraSpaces()"));
+        assert!(HTML.contains("function modelSpaces()"));
+        assert!(HTML.contains("isAdmin ? extraSpaces() : mine()"));
+        assert!(HTML.contains("function spaceAttached("));
+        assert!(HTML.contains("function spaceCloned("));
+        assert!(HTML.contains("const list = modelSpaces();"));
+        assert!(HTML.contains("This space only."));
+        assert!(HTML.contains("data-detach"));
+        assert!(HTML.contains("JSON.stringify({ model: \"-\", provider: \"\" })"));
+        assert!(HTML.contains("from template"));
+        assert!(HTML.contains("s.llm.attached"));
+        assert!(!HTML.contains("const on = s.llm.id === p.id;"));
+        assert!(!HTML.contains("const MOCK"));
+    }
 }
