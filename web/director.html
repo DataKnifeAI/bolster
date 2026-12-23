@@ -631,10 +631,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>
         Spaces
       </button>
-      <button type="button" data-tab="models">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M4 8h16M4 16h16"/></svg>
-        Models
-      </button>
       </div>
       <div class="nav-group admin">
       <div class="sec">ADMIN</div>
@@ -655,7 +651,6 @@
   <main>
     <div class="pagehead" id="head"></div>
     <section id="spaces" class="pane on"></section>
-    <section id="models" class="pane"></section>
     <section id="audit" class="pane"></section>
     <section id="fleet" class="pane"></section>
   </main>
@@ -664,10 +659,6 @@
   <button type="button" data-tab="spaces" aria-current="page">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>
     Spaces
-  </button>
-  <button type="button" data-tab="models">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M4 8h16M4 16h16"/></svg>
-    Models
   </button>
   <button type="button" class="admin" data-tab="audit">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4z"/><path d="M8 9h8M8 13h5"/></svg>
@@ -1005,15 +996,12 @@ function phaseDot(phase, obj) {
 }
 function mine() { return spaces.filter(s => s.owner === me && s.kind !== "template"); }
 function extraSpaces() { return spaces.filter(s => s.kind !== "template"); }
-function modelSpaces() { return isAdmin ? extraSpaces() : mine(); }
-function spaceAttached(s, id) { return !!(s && s.llm && s.llm.attached && s.llm.id === id); }
-function spaceCloned(s, id) { return !!(s && s.llm && s.llm.cloned && s.llm.id === id); }
 function provider(id) { return PROVIDERS.find(p => p.id === id); }
 function llmLabel(s) {
   if (!s.llm || (!s.llm.attached && !s.llm.cloned)) return "not attached";
   const p = provider(s.llm.id);
   const name = (p ? p.title : s.llm.id) + (s.llm.model ? " · " + s.llm.model : "");
-  return s.llm.cloned && !s.llm.attached ? name + " · from template" : name;
+  return name;
 }
 function toast(msg) {
   const el = $("toast"); el.textContent = msg; el.style.display = "block";
@@ -1454,15 +1442,31 @@ function setDefault(spaceName, model) {
   }).then(data => { applySpaces(data); toast("default model · " + model); render(); })
     .catch(err => toast(String(err.message || err)));
 }
-function detachModel(spaceName) {
+function confirmReset(name) {
+  const s = spaces.find(x => x.name === name);
+  if (!s) return;
+  const el = $("oauth");
+  el.classList.add("on");
+  el.innerHTML = `
+    <div class="sheet">
+      <h2 id="oauth-title">Reset model</h2>
+      <p class="note">Clears leftover template subscription on ${esc(displayName(s))} only. Next Hermes Web open is first-time setup. PVC stays.</p>
+      <div class="pack">
+        <button type="button" class="btn danger" data-reset-ok="${esc(s.name)}">Reset</button>
+        <button type="button" class="btn" data-oauth-close="1">Cancel</button>
+      </div>
+    </div>`;
+}
+function resetModel(spaceName) {
   const s = spaces.find(x => x.name === spaceName);
   if (!s) return;
   if (s.name === "gateway") { toast("cannot patch Slice 0 gateway config"); return; }
+  closeOauth();
   apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/model", {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: "-", provider: "" }),
-  }).then(data => { applySpaces(data); toast("detached on this space"); render(); })
+  }).then(data => { applySpaces(data); toast("reset — open Hermes Web for first-time setup"); render(); })
     .catch(err => toast(String(err.message || err)));
 }
 function pinSubscription(spaceName, providerId) {
@@ -1616,7 +1620,6 @@ function heads(force) {
   const tab = on ? on.id : "spaces";
   const titles = {
     spaces: ["SPACES", "You set direction. Hermes grows with the work — on infrastructure you own."],
-    models: ["MODELS", "Cloud subscription, or one OpenAI-compatible URL (Billet, LiteRT, or any /v1)."],
     audit: ["AUDIT", "Admin: size templates (the hard limits), approve increases."],
     fleet: ["FLEET", "Admin: pick a size. Limits come from that template."],
   };
@@ -1638,29 +1641,18 @@ function heads(force) {
   $("head").innerHTML = `${back}${plus}<h1>${h}</h1><p>${p}</p><div class="head-end">${headStatus()}</div>`;
 }
 function modelSelect(s) {
-  const p = provider(s.llm && s.llm.id);
-  if (!p) return `<div class="field"><label>Default model</label><p class="note" style="margin:0">No subscription. Attach one on Models.</p></div>`;
-  if (s.llm.loading) return `<div class="field"><label>Default model</label><p class="note" style="margin:0">Loading models…</p></div>`;
-  const models = s.llm.catalog || [];
-  if (!models.length) return `<div class="field"><label>Default model</label><p class="note" style="margin:0">Subscription returned no models.</p></div>`;
-  return `
-    <div class="field">
-      <label for="def-${s.name}">Default model</label>
-      <select id="def-${s.name}" data-default-space="${s.name}">
-        ${models.map(m => `<option ${m === s.llm.model ? "selected" : ""}>${m}</option>`).join("")}
-      </select>
-    </div>`;
+  const leftover = !!(s.llm && (s.llm.cloned || s.llm.attached));
+  if (!leftover) return "";
+  return `<button type="button" class="btn danger" data-reset="${esc(s.name)}">Reset Model</button>`;
 }
 function advanced(s) {
   const c = s.cfg;
   return `
-    <details class="adv">
+    <details class="adv"${(s.llm && (s.llm.cloned || s.llm.attached)) ? " open" : ""}>
       <summary>Advanced</summary>
       <div class="adv-body">
-      <p class="note" style="margin:0">Common Desktop settings for this instance. Raw YAML is ~/.hermes/config.yaml on the PVC.</p>
       <form data-cfg="${s.name}">
         <div class="fields">
-          ${modelSelect(s)}
           <div class="field">
             <label>Personality</label>
             <select name="personality">
@@ -1699,8 +1691,9 @@ function advanced(s) {
             <textarea name="yaml" spellcheck="false">${s.yaml.replace(/</g,"&lt;")}</textarea>
           </div>
         </div>
-        <div class="actions" style="margin:12px 0 0">
+        <div class="actions" style="margin:12px 0 0; justify-content: space-between;">
           <button type="submit" class="btn primary">Save config</button>
+          ${modelSelect(s)}
         </div>
       </form>
       </div>
@@ -1929,10 +1922,10 @@ function inspect(s, admin) {
     ${s.updating ? upgradePanel(s) : provisionPanel(s, SPACE_STEPS)}
     ${admin ? sizeControls(s, true) : ""}
     ${s.phase === "provisioning" && !s.updating ? "" : (mineIt || admin ? usagePanel(s) : spaceStats(s))}
-    ${mineIt ? `${connectPanel(s)}${advanced(s)}` : `<p class="note">${s.note}</p>`}`;
+    ${mineIt ? connectPanel(s) : ""}${mineIt || admin ? advanced(s) : `<p class="note">${s.note || "Owner sets this space up on Hermes Web."}</p>`}`;
 }
 function renderSpaces() {
-  const list = mine();
+  const list = isAdmin ? extraSpaces() : mine();
   const s = list.find(x => x.name === selected) || list[0];
   if (s) selected = s.name;
   const pane = $("spaces");
@@ -1957,86 +1950,6 @@ function renderSpaces() {
   const box = pane.querySelector(".inspect");
   applyFolds(box, folds);
   if (box) box.scrollTop = scroll;
-}
-function renderModels() {
-  const list = modelSpaces();
-  const s = list.find(x => x.name === selected) || list[0];
-  if (s) selected = s.name;
-  seedOpenai(s);
-  const openaiOn = s && spaceAttached(s, s.llm && s.llm.id) && openaiPin(s.llm && s.llm.id);
-  const gateway = s && s.name === "gateway";
-  const ids = openaiForm.catalog;
-  $("models").innerHTML = `
-    <div class="wrap">
-      ${s ? `
-      <div class="space-pick">
-        ${ic.space}
-        <select data-model-space data-names="${namesKey(list)}" aria-label="Space">
-          ${list.map(x => `<option value="${esc(x.name)}" ${x.name===s.name?"selected":""}>${displayName(x)}</option>`).join("")}
-        </select>
-      </div>
-      <h3>Subscription</h3>
-      <p class="note">This space only. Sign-in lives on the space — it does not copy from Slice 0 or another user.</p>
-      <div class="prov">
-        ${PROVIDERS.map(p => {
-          const attached = spaceAttached(s, p.id);
-          const cloned = spaceCloned(s, p.id);
-          const on = attached;
-          return `
-          <div class="prov-row${p.featured ? " featured" : ""}">
-            <span>
-              <span class="t">${p.title}</span>
-              ${p.featured ? ' <span class="tag">recommended</span>' : ""}
-              ${cloned ? ' <span class="tag">from template</span>' : ""}
-              ${on ? ' <span class="tag ok">default</span>' : ""}
-              <div class="p">${p.pitch}</div>
-            </span>
-            <span class="pack">
-              ${on || cloned ? `<span class="slug">${esc(s.llm.model)}</span>` : `<button type="button" class="btn" data-attach="${p.id}">Attach</button>`}
-              ${on || cloned ? `<button type="button" class="btn danger" data-detach="${esc(p.id)}">Detach</button>` : ""}
-              ${cloned && s.owner === me ? `<button type="button" class="btn" data-attach="${p.id}">Re-attach</button>` : ""}
-              <button type="button" class="btn primary" data-set-default="${p.id}" ${on || gateway ? "disabled" : ""}>Set as default</button>
-            </span>
-          </div>`;
-        }).join("")}
-      </div>
-      <h3>OpenAI-compatible</h3>
-      <p class="note">One remote /v1 — Billet, LiteRT, llama.cpp, or anything else. The space stays a Hermes controller.</p>
-      <div class="prov">
-        <div class="prov-row${openaiOn ? " featured" : ""}">
-          <span>
-            <span class="t">OpenAI API</span>
-            ${openaiOn ? ' <span class="tag ok">default</span>' : ""}
-            <div class="p">Paste a base URL. Catalog loads when it answers /models.</div>
-          </span>
-          <span class="pack">
-            ${openaiOn ? `<span class="slug">${esc(s.llm.model)}</span>` : ""}
-            <button type="button" class="btn primary" data-set-openai="1" ${gateway || !openaiForm.mid || !reachableUrl(openaiForm.url) ? "disabled" : ""}>Set as default</button>
-          </span>
-        </div>
-      </div>
-      <form class="remote-form" onsubmit="return false">
-        <div class="field">
-          <label for="openai-url">Base URL</label>
-          <input id="openai-url" data-openai-url type="url" autocomplete="off" spellcheck="false" placeholder="https://vllm.dataknife.net/v1" value="${esc(openaiForm.url)}">
-        </div>
-        <div class="field">
-          <label for="openai-model">Model</label>
-          <select id="openai-model" data-openai-model ${ids.length ? "" : "disabled"}>
-            ${ids.length
-              ? ids.map(id => `<option value="${esc(id)}"${id === openaiForm.mid ? " selected" : ""}>${esc(id)}</option>`).join("")
-              : `<option value="">Catalog loads from /models</option>`}
-          </select>
-        </div>
-        <div class="field">
-          <label for="openai-key">API key (optional)</label>
-          <input id="openai-key" data-openai-key type="password" autocomplete="off" value="${esc(openaiForm.key)}">
-        </div>
-        <p class="probe" data-openai-probe>${esc(openaiForm.probe || "Waiting for /models")}</p>
-        ${gateway ? '<p class="note">Slice 0 config is GitOps. Pick another space to pin a remote /v1.</p>' : ""}
-      </form>` : '<p class="note">Create a space first. Then attach a subscription or a remote /v1.</p>'}
-    </div>`;
-  paintOpenai();
 }
 function saveSizes(form) {
   const next = {};
@@ -2403,19 +2316,7 @@ function patchLive() {
     }
     return;
   }
-  if (on.id === "models") { patchModels(); return; }
   if (on.id === "audit") { renderAudit(); return; }
-}
-function patchModels() {
-  const pane = $("models");
-  const list = mine();
-  const sel = pane && pane.querySelector("[data-model-space]");
-  if (!sel) { renderModels(); return; }
-  const names = namesKey(list);
-  if (sel.dataset.names === names) return;
-  const cur = sel.value;
-  sel.innerHTML = list.map(x => `<option value="${x.name}" ${x.name === cur ? "selected" : ""}>${displayName(x)}</option>`).join("");
-  sel.dataset.names = names;
 }
 function render() {
   applySessionChrome();
@@ -2424,12 +2325,11 @@ function render() {
   }
   heads();
   if ($("spaces").classList.contains("on")) renderSpaces();
-  if ($("models").classList.contains("on")) renderModels();
   if ($("audit").classList.contains("on")) renderAudit();
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-back],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-detach],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-back],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-reset],[data-reset-ok],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
     return;
@@ -2513,7 +2413,8 @@ document.body.addEventListener("click", (e) => {
     confirmSizeReq(s.name);
   }
   else if (t.dataset.auditDetail) showAuditDetail(t.dataset.auditDetail);
-  else if (t.dataset.detach) detachModel(selected);
+  else if (t.dataset.resetOk) resetModel(t.dataset.resetOk);
+  else if (t.dataset.reset) confirmReset(t.dataset.reset);
   else if (t.dataset.setDefault) pinSubscription(selected, t.dataset.setDefault);
   else if (t.dataset.setOpenai) setOpenai();
   else if (t.dataset.sizeOk) {
@@ -2684,7 +2585,6 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () 
   if (!signedIn) return;
   await loadSpaces();
   render();
-  if (new URLSearchParams(location.search).get("tab") === "models") showTab("models");
   armSpacesPoll();
 })();
 </script>

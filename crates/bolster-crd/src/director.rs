@@ -145,7 +145,7 @@ mod tests {
         assert!(HTML.contains("function qtyGi"));
         assert!(HTML.contains("data-cap="));
         assert!(HTML.contains("obj.mem || t.mem"));
-        assert!(HTML.contains("function patchModels"));
+        assert!(HTML.contains("function resetModel"));
         assert!(HTML.contains("function heads(force)"));
         assert!(!HTML.contains("aria-label=\"Hermes Desktop\""));
     }
@@ -206,19 +206,27 @@ mod tests {
     }
 
     #[test]
-    fn chrome_models_are_per_space() {
+    fn chrome_reset_model_under_advanced() {
         assert!(HTML.contains("function extraSpaces()"));
-        assert!(HTML.contains("function modelSpaces()"));
         assert!(HTML.contains("isAdmin ? extraSpaces() : mine()"));
-        assert!(HTML.contains("function spaceAttached("));
-        assert!(HTML.contains("function spaceCloned("));
-        assert!(HTML.contains("const list = modelSpaces();"));
-        assert!(HTML.contains("This space only."));
-        assert!(HTML.contains("data-detach"));
+        assert!(HTML.contains("Reset Model"));
+        assert!(HTML.contains("data-reset"));
+        assert!(HTML.contains("function confirmReset"));
+        assert!(HTML.contains("function resetModel"));
         assert!(HTML.contains("JSON.stringify({ model: \"-\", provider: \"\" })"));
-        assert!(HTML.contains("from template"));
-        assert!(HTML.contains("s.llm.attached"));
-        assert!(!HTML.contains("const on = s.llm.id === p.id;"));
+        assert!(HTML.contains("justify-content: space-between;"));
+        assert!(HTML.contains("${modelSelect(s)}"));
+        assert!(HTML.contains("s.llm.cloned || s.llm.attached"));
+        assert!(HTML.contains("mineIt || admin ? advanced(s)"));
+        assert!(!HTML.contains("data-tab=\"models\""));
+        assert!(!HTML.contains("function modelSpaces()"));
+        assert!(!HTML.contains("const list = modelSpaces();"));
+        assert!(!HTML.contains("This space only."));
+        assert!(!HTML.contains("data-detach"));
+        assert!(!HTML.contains("from template"));
+        assert!(!HTML.contains("function patchModels"));
+        assert!(!HTML.contains("Attach one on Models"));
+        assert!(!HTML.contains("Common Desktop settings"));
         assert!(!HTML.contains("const MOCK"));
     }
 }

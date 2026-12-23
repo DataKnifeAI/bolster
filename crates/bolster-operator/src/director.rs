@@ -3828,7 +3828,7 @@ mod tests {
         assert!(HTML.contains("function patchLive"));
         assert!(HTML.contains("function histPctCap"));
         assert!(HTML.contains("spark(values, histPctCap())"));
-        assert!(HTML.contains("function patchModels"));
+        assert!(HTML.contains("function resetModel"));
         assert!(HTML.contains("function heads(force)"));
         assert!(!HTML.contains("aria-label=\"Hermes Desktop\""));
         assert!(HTML.contains("function upgradePanel"));
@@ -3848,11 +3848,16 @@ mod tests {
         assert!(!HTML.contains("let signedIn = true;"));
         assert!(!HTML.contains("const me = \"lee\";"));
         assert!(!HTML.contains("const MOCK"));
-        assert!(HTML.contains("function modelSpaces()"));
-        assert!(HTML.contains("function spaceAttached("));
-        assert!(HTML.contains("data-detach"));
+        assert!(HTML.contains("function extraSpaces()"));
+        assert!(HTML.contains("isAdmin ? extraSpaces() : mine()"));
+        assert!(HTML.contains("Reset Model"));
+        assert!(HTML.contains("data-reset"));
         assert!(HTML.contains("JSON.stringify({ model: \"-\", provider: \"\" })"));
-        assert!(HTML.contains("This space only."));
+        assert!(!HTML.contains("data-tab=\"models\""));
+        assert!(!HTML.contains("function modelSpaces()"));
+        assert!(!HTML.contains("function patchModels"));
+        assert!(!HTML.contains("data-detach"));
+        assert!(!HTML.contains("This space only."));
     }
 
     #[test]
