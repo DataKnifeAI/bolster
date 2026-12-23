@@ -208,7 +208,9 @@ mod tests {
     #[test]
     fn chrome_reset_model_under_advanced() {
         assert!(HTML.contains("function extraSpaces()"));
-        assert!(HTML.contains("isAdmin ? extraSpaces() : mine()"));
+        assert!(HTML.contains("const list = mine();"));
+        assert!(HTML.contains("const pick = mine();"));
+        assert!(!HTML.contains("isAdmin ? extraSpaces() : mine()"));
         assert!(HTML.contains("Reset Model"));
         assert!(HTML.contains("data-reset"));
         assert!(HTML.contains("function confirmReset"));
@@ -228,5 +230,31 @@ mod tests {
         assert!(!HTML.contains("Attach one on Models"));
         assert!(!HTML.contains("Common Desktop settings"));
         assert!(!HTML.contains("const MOCK"));
+    }
+
+    #[test]
+    fn chrome_tts_fold_and_audit_size_select() {
+        assert!(HTML.contains("<summary>TTS</summary>"));
+        assert!(HTML.contains("data-tts="));
+        assert!(HTML.contains("function ttsPanel("));
+        assert!(HTML.contains("function saveTts("));
+        assert!(HTML.contains("/tts\""));
+        assert!(HTML.contains("ttsDraft"));
+        assert!(HTML.contains("data-tts-pick"));
+        assert!(HTML.contains("en-US-AriaNeural"));
+        assert!(HTML.contains("en-IE-EmilyNeural"));
+        assert!(HTML.contains("pNInz6obpgDQGcFmaJgB"));
+        assert!(HTML.contains("eleven_multilingual_v2"));
+        assert!(HTML.contains("aria-label=\"Save TTS\""));
+        assert!(HTML.contains("aria-label=\"Save config\""));
+        assert!(HTML.contains("ic.save"));
+        assert!(HTML.contains("function sizeSelect(s)"));
+        assert!(HTML.contains("select[data-admin-size]"));
+        assert!(HTML.contains("${admin ? sizeSelect(s) : \"\"}"));
+        assert!(!HTML.contains("${admin ? sizeControls(s, true) : \"\"}"));
+        assert!(HTML.contains("tts:\\n"));
+        assert!(HTML.contains("auto_tts:"));
+        assert!(!HTML.contains("const MOCK"));
+        assert!(!HTML.contains("MOCK_SEED"));
     }
 }
