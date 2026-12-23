@@ -16,6 +16,7 @@ pub const TITLE_ANNOTATION: &str = "bolster.dataknife.ai/title";
 pub const SCHEDULE_ANNOTATION: &str = "bolster.dataknife.ai/schedule";
 pub const BOARD_ANNOTATION: &str = "bolster.dataknife.ai/board";
 pub const PROJECT_ANNOTATION: &str = "bolster.dataknife.ai/project";
+pub const MODEL_PINNED_ANNOTATION: &str = "bolster.dataknife.ai/model-pinned";
 pub const SETTINGS_CM: &str = "bolster-director-settings";
 pub const SLICE0_NAME: &str = "gateway";
 pub const GATEWAY_APP: &str = "hermes-gateway";

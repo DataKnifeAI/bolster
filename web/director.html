@@ -838,8 +838,8 @@ async function apiJson(path, opt) {
 function applySpaces(data) {
   if (!Array.isArray(data)) throw new Error("bad");
   spaces = data.map(hydrate);
-  const mineList = mine();
-  if (mineList.length && !mineList.some(s => s.name === selected)) selected = mineList[0].name;
+  const pick = isAdmin ? extraSpaces() : mine();
+  if (pick.length && !pick.some(s => s.name === selected)) selected = pick[0].name;
   if (!spaces.length) selected = "";
   spaces.forEach(queryCatalog);
 }
@@ -1004,11 +1004,16 @@ function phaseDot(phase, obj) {
   return `<i class="dot ${p}" title="${esc(p)}" aria-label="${esc(p)}"></i>`;
 }
 function mine() { return spaces.filter(s => s.owner === me && s.kind !== "template"); }
+function extraSpaces() { return spaces.filter(s => s.kind !== "template"); }
+function modelSpaces() { return isAdmin ? extraSpaces() : mine(); }
+function spaceAttached(s, id) { return !!(s && s.llm && s.llm.attached && s.llm.id === id); }
+function spaceCloned(s, id) { return !!(s && s.llm && s.llm.cloned && s.llm.id === id); }
 function provider(id) { return PROVIDERS.find(p => p.id === id); }
 function llmLabel(s) {
-  if (!s.llm || !s.llm.id) return "not attached";
+  if (!s.llm || (!s.llm.attached && !s.llm.cloned)) return "not attached";
   const p = provider(s.llm.id);
-  return (p ? p.title : s.llm.id) + " · " + s.llm.model;
+  const name = (p ? p.title : s.llm.id) + (s.llm.model ? " · " + s.llm.model : "");
+  return s.llm.cloned && !s.llm.attached ? name + " · from template" : name;
 }
 function toast(msg) {
   const el = $("toast"); el.textContent = msg; el.style.display = "block";
@@ -1447,6 +1452,17 @@ function setDefault(spaceName, model) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model }),
   }).then(data => { applySpaces(data); toast("default model · " + model); render(); })
+    .catch(err => toast(String(err.message || err)));
+}
+function detachModel(spaceName) {
+  const s = spaces.find(x => x.name === spaceName);
+  if (!s) return;
+  if (s.name === "gateway") { toast("cannot patch Slice 0 gateway config"); return; }
+  apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/model", {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "-", provider: "" }),
+  }).then(data => { applySpaces(data); toast("detached on this space"); render(); })
     .catch(err => toast(String(err.message || err)));
 }
 function pinSubscription(spaceName, providerId) {
@@ -1943,11 +1959,11 @@ function renderSpaces() {
   if (box) box.scrollTop = scroll;
 }
 function renderModels() {
-  const list = mine();
+  const list = modelSpaces();
   const s = list.find(x => x.name === selected) || list[0];
   if (s) selected = s.name;
   seedOpenai(s);
-  const openaiOn = s && openaiPin(s.llm && s.llm.id);
+  const openaiOn = s && spaceAttached(s, s.llm && s.llm.id) && openaiPin(s.llm && s.llm.id);
   const gateway = s && s.name === "gateway";
   const ids = openaiForm.catalog;
   $("models").innerHTML = `
@@ -1956,24 +1972,30 @@ function renderModels() {
       <div class="space-pick">
         ${ic.space}
         <select data-model-space data-names="${namesKey(list)}" aria-label="Space">
-          ${list.map(x => `<option value="${x.name}" ${x.name===s.name?"selected":""}>${displayName(x)}</option>`).join("")}
+          ${list.map(x => `<option value="${esc(x.name)}" ${x.name===s.name?"selected":""}>${displayName(x)}</option>`).join("")}
         </select>
       </div>
       <h3>Subscription</h3>
+      <p class="note">This space only. Sign-in lives on the space — it does not copy from Slice 0 or another user.</p>
       <div class="prov">
         ${PROVIDERS.map(p => {
-          const on = s.llm.id === p.id;
+          const attached = spaceAttached(s, p.id);
+          const cloned = spaceCloned(s, p.id);
+          const on = attached;
           return `
           <div class="prov-row${p.featured ? " featured" : ""}">
             <span>
               <span class="t">${p.title}</span>
               ${p.featured ? ' <span class="tag">recommended</span>' : ""}
+              ${cloned ? ' <span class="tag">from template</span>' : ""}
               ${on ? ' <span class="tag ok">default</span>' : ""}
               <div class="p">${p.pitch}</div>
             </span>
             <span class="pack">
-              ${on ? `<span class="slug">${s.llm.model}</span>` : `<button type="button" class="btn" data-attach="${p.id}">Attach</button>`}
-              <button type="button" class="btn primary" data-set-default="${p.id}" ${on ? "disabled" : ""}>Set as default</button>
+              ${on || cloned ? `<span class="slug">${esc(s.llm.model)}</span>` : `<button type="button" class="btn" data-attach="${p.id}">Attach</button>`}
+              ${on || cloned ? `<button type="button" class="btn danger" data-detach="${esc(p.id)}">Detach</button>` : ""}
+              ${cloned && s.owner === me ? `<button type="button" class="btn" data-attach="${p.id}">Re-attach</button>` : ""}
+              <button type="button" class="btn primary" data-set-default="${p.id}" ${on || gateway ? "disabled" : ""}>Set as default</button>
             </span>
           </div>`;
         }).join("")}
@@ -2407,7 +2429,7 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-back],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
+  const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-back],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-detach],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
     return;
@@ -2491,6 +2513,7 @@ document.body.addEventListener("click", (e) => {
     confirmSizeReq(s.name);
   }
   else if (t.dataset.auditDetail) showAuditDetail(t.dataset.auditDetail);
+  else if (t.dataset.detach) detachModel(selected);
   else if (t.dataset.setDefault) pinSubscription(selected, t.dataset.setDefault);
   else if (t.dataset.setOpenai) setOpenai();
   else if (t.dataset.sizeOk) {
@@ -2661,6 +2684,7 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () 
   if (!signedIn) return;
   await loadSpaces();
   render();
+  if (new URLSearchParams(location.search).get("tab") === "models") showTab("models");
   armSpacesPoll();
 })();
 </script>

@@ -45,8 +45,9 @@ use crate::spaces::{
     set_openai_compat, set_subscription, size_fits, size_from_limits, space_config_name,
     sts_name_from_pod, yaml_provider, Settings, SizeReq, SizeTpl, BOARD_ANNOTATION,
     CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION,
-    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
-    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
+    MODEL_PINNED_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION,
+    SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET,
+    TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -142,6 +143,8 @@ struct LlmView {
     source: String,
     #[serde(rename = "baseUrl", skip_serializing_if = "String::is_empty")]
     base_url: String,
+    attached: bool,
+    cloned: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -949,7 +952,10 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
             .get(&space_config_name(&name))
             .cloned()
             .unwrap_or_default();
-        let llm = llm_from_yaml(&yaml);
+        let pin_ann = ann(&item, MODEL_PINNED_ANNOTATION);
+        let (provider, _) = parse_model(&yaml);
+        let pinned = model_is_pinned(pin_ann, &owner, &app.owner, !provider.is_empty());
+        let llm = llm_from_yaml(&yaml, pinned);
         let mut u = usage.get(&name).cloned().unwrap_or_default();
         fill_usage_pct(&mut u, &cpu, &mem);
         record_hist(app, &name, &mut u);
@@ -1494,7 +1500,19 @@ fn worker_service(namespace: &str, name: &str) -> Value {
     })
 }
 
-fn llm_from_yaml(yaml: &str) -> LlmView {
+fn is_detach_model(body: &ModelBody) -> bool {
+    body.provider.trim().is_empty() && (body.model.trim().is_empty() || body.model.trim() == "-")
+}
+
+fn model_is_pinned(ann: &str, owner: &str, default_owner: &str, has_provider: bool) -> bool {
+    match ann.trim() {
+        "0" => false,
+        "1" => true,
+        _ => has_provider && !owner.is_empty() && owner == default_owner,
+    }
+}
+
+fn llm_from_yaml(yaml: &str, pinned: bool) -> LlmView {
     let (provider, default) = parse_model(yaml);
     if provider.is_empty() && default.is_empty() {
         return LlmView::default();
@@ -1520,6 +1538,8 @@ fn llm_from_yaml(yaml: &str) -> LlmView {
         model: default,
         catalog,
         base_url: parse_openai_base_url(yaml),
+        attached: pinned,
+        cloned: !pinned,
     }
 }
 
@@ -1862,6 +1882,8 @@ async fn probe_remote_models(
         catalog: merge_catalog(&space.llm.model, ids),
         source: "openai".into(),
         base_url: spawn_openai_endpoint(base_url).await.unwrap_or_default(),
+        attached: true,
+        cloned: false,
     })
 }
 
@@ -2462,7 +2484,7 @@ async fn load_workers(app: &App) -> anyhow::Result<Vec<WorkerView>> {
                 .unwrap_or_default(),
             Err(_) => String::new(),
         };
-        let llm = llm_from_yaml(&yaml);
+        let llm = llm_from_yaml(&yaml, true);
         let mut u = usage.get(&name).cloned().unwrap_or_default();
         fill_usage_pct(&mut u, &cpu, &mem);
         record_hist(app, &name, &mut u);
@@ -2642,14 +2664,17 @@ async fn remove_worker(app: &App, name: &str) -> anyhow::Result<Vec<WorkerView>>
 }
 
 async fn patch_model(app: &App, name: &str, body: &ModelBody) -> anyhow::Result<Vec<SpaceView>> {
-    let model = body.model.trim();
-    anyhow::ensure!(!model.is_empty(), "model required");
-    anyhow::ensure!(
-        !model.contains('\n') && !model.contains('\r'),
-        "invalid model"
-    );
     anyhow::ensure!(name != SLICE0_NAME, "cannot patch Slice 0 gateway config");
-    let openai = body.provider.trim() == "custom:openai";
+    let detach = is_detach_model(body);
+    let model = body.model.trim();
+    if !detach {
+        anyhow::ensure!(!model.is_empty(), "model required");
+        anyhow::ensure!(
+            !model.contains('\n') && !model.contains('\r'),
+            "invalid model"
+        );
+    }
+    let openai = !detach && body.provider.trim() == "custom:openai";
     let client = kube(app).await?;
     let sts_api: Api<StatefulSet> = Api::namespaced(client.clone(), &app.namespace);
     let item = sts_api.get(name).await?;
@@ -2663,7 +2688,10 @@ async fn patch_model(app: &App, name: &str, body: &ModelBody) -> anyhow::Result<
         .as_ref()
         .and_then(|d| d.get("config.yaml"))
         .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
-    let yaml = if openai {
+    let pin = if detach { "0" } else { "1" };
+    let yaml = if detach {
+        strip_cloned_model(src)
+    } else if openai {
         let base = if body.base_url.trim().is_empty() {
             parse_openai_base_url(src)
         } else {
@@ -2685,6 +2713,15 @@ async fn patch_model(app: &App, name: &str, body: &ModelBody) -> anyhow::Result<
             &cm_name,
             &PatchParams::default(),
             &Patch::Merge(json!({ "data": { "config.yaml": yaml } })),
+        )
+        .await?;
+    sts_api
+        .patch(
+            name,
+            &PatchParams::default(),
+            &Patch::Merge(json!({
+                "metadata": { "annotations": { MODEL_PINNED_ANNOTATION: pin } }
+            })),
         )
         .await?;
     load_spaces(app).await
@@ -3811,6 +3848,10 @@ mod tests {
         assert!(!HTML.contains("let signedIn = true;"));
         assert!(!HTML.contains("const me = \"lee\";"));
         assert!(!HTML.contains("const MOCK"));
+        assert!(HTML.contains("function modelSpaces()"));
+        assert!(HTML.contains("function spaceAttached("));
+        assert!(HTML.contains("data-detach"));
+        assert!(HTML.contains("This space only."));
     }
 
     #[test]
@@ -3906,6 +3947,53 @@ mod tests {
             out.lines().filter(|l| l.trim_start() == "model:").count(),
             1
         );
+    }
+
+    #[test]
+    fn leftover_yaml_is_cloned_not_attached() {
+        let yaml = "model:\n  provider: xai-oauth\n  default: grok-4.6\n";
+        let leftover = llm_from_yaml(yaml, false);
+        assert_eq!(leftover.id, "xai-oauth");
+        assert!(!leftover.attached);
+        assert!(leftover.cloned);
+        let pinned = llm_from_yaml(yaml, true);
+        assert!(pinned.attached);
+        assert!(!pinned.cloned);
+        let empty = llm_from_yaml("", false);
+        assert!(!empty.attached);
+        assert!(!empty.cloned);
+        assert!(empty.id.is_empty());
+    }
+
+    #[test]
+    fn empty_provider_is_detach() {
+        assert!(is_detach_model(&ModelBody {
+            model: "-".into(),
+            provider: String::new(),
+            base_url: String::new(),
+            api_key: String::new(),
+        }));
+        assert!(!is_detach_model(&ModelBody {
+            model: "grok-4.6".into(),
+            provider: "xai-oauth".into(),
+            base_url: String::new(),
+            api_key: String::new(),
+        }));
+        assert!(!is_detach_model(&ModelBody {
+            model: "grok-4.6".into(),
+            provider: String::new(),
+            base_url: String::new(),
+            api_key: String::new(),
+        }));
+    }
+
+    #[test]
+    fn leftover_pin_is_default_owner_only() {
+        assert!(model_is_pinned("", "lee", "lee", true));
+        assert!(!model_is_pinned("", "randy", "lee", true));
+        assert!(model_is_pinned("1", "randy", "lee", true));
+        assert!(!model_is_pinned("0", "lee", "lee", true));
+        assert!(!model_is_pinned("", "lee", "lee", false));
     }
 
     #[test]
