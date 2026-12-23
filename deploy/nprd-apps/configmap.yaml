@@ -41,6 +41,13 @@ data:
       use_real_profile: false
     terminal:
       backend: local
+    # Edge TTS: free, no extra secret. Custom/cloned voices (ElevenLabs,
+    # xAI Console, Piper .onnx) are per-space — not in this clone template.
+    tts:
+      provider: edge
+    voice:
+      auto_tts: true
+      auto_tts_mode: all
     # No mcp_servers here. Laptop stdio paths do not exist in the pod.
     # Sayagaki is stdio + a token minted at /admin — do not copy laptop
     # SAYAGAKI_API_TOKEN. Freya https://freya.dataknife.net/mcp is 401
