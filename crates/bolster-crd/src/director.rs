@@ -21,6 +21,23 @@ mod tests {
     const HTML: &str = include_str!("../../../web/director.html");
     const OPERATOR: &str = include_str!("../../../deploy/nprd-apps/operator.yaml");
 
+    fn html_fn(name: &str) -> &'static str {
+        let needle = format!("function {name}(");
+        let start = HTML
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let rest = &HTML[start + needle.len()..];
+        let rel_fn = rest.find("\nfunction ");
+        let rel_async = rest.find("\nasync function ");
+        let rel = match (rel_fn, rel_async) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => panic!("no next fn after {name}"),
+        };
+        &HTML[start..start + needle.len() + rel]
+    }
+
     #[test]
     fn public_host_is_bolster_apex() {
         assert_eq!(DIRECTOR_PUBLIC_HOST, "bolster.dataknife.net");
@@ -198,7 +215,8 @@ mod tests {
         assert!(HTML.contains("class=\"audit-req\""));
         assert!(HTML.contains("s ? inspect(s, true)"));
         assert!(HTML.contains("data-audit=\"${esc(x.name)}\""));
-        assert!(HTML.contains("data-for=\"${s ? esc(s.name) : \"\"}\""));
+        assert!(HTML.contains("data-for=\"${s ? s.name : \"\"}\""));
+        assert!(!HTML.contains("data-for=\"${s ? esc(s.name)"));
         assert!(!HTML.contains("data-audit=\"${x.name}\""));
         assert!(!HTML.contains("class=\"audit-table\""));
         assert!(!HTML.contains("const MOCK"));
@@ -275,7 +293,7 @@ mod tests {
         assert!(HTML.contains("obj._mode === \"restart\""));
         assert!(HTML.contains("<span class=\"to\">Restart</span>"));
         assert!(HTML.contains("if (s.phase === \"stopped\") markRestarting(name)"));
-        assert!(HTML.contains("s.phase === \"provisioning\" && !s.updating"));
+        assert!(HTML.contains("function isFirstCreate"));
         assert!(HTML.contains("s.updating ? \"\" : `<div class=\"actions\">"));
         assert!(HTML.contains("w.updating ? \"\" : `<div class=\"actions\">"));
         assert!(HTML.contains(
@@ -291,5 +309,78 @@ mod tests {
         assert!(!HTML.contains("const MOCK"));
         assert!(!HTML.contains("MOCK_SEED"));
         assert!(!HTML.contains("MOCK_PLAY"));
+    }
+
+    #[test]
+    fn chrome_upgrade_is_mascot_and_phase() {
+        assert!(
+            !HTML.contains("window.MOCK"),
+            "product director must not ship mock replay"
+        );
+        let panel = html_fn("upgradePanel");
+        assert!(
+            panel.contains("${hermesMascot()}"),
+            "upgrade keeps the mascot"
+        );
+        assert!(
+            panel.contains("upgrade-status"),
+            "upgrade status is the current phase line"
+        );
+        assert!(!panel.contains("upgrade-track"), "no fill bar on upgrade");
+        assert!(!panel.contains("<ol"), "no step bullets on upgrade");
+        assert!(
+            HTML.contains(
+                r#"root.querySelectorAll(".progress, ol.steps, .upgrade-track").forEach(n => n.remove());"#
+            ),
+            "patchUpgrade strips leftover create chrome and the old track"
+        );
+        assert!(
+            HTML.contains(
+                r#"const IMAGE_STEPS = ["Pull image", "Restart instance", "Health check"];"#
+            ),
+            "upgrade phases stay Pull image → Restart instance → Health check"
+        );
+        assert!(
+            HTML.contains(r#"const RESTART_STEPS = ["Start instance", "Health check"];"#),
+            "restart skips pull"
+        );
+    }
+
+    #[test]
+    fn chrome_create_bar_is_first_create_only() {
+        assert!(HTML.contains("function isFirstCreate"));
+        assert!(HTML.contains("function noteReady"));
+        assert!(HTML.contains("const seenReady"));
+        assert!(HTML.contains("if (!obj || !isFirstCreate(obj)) return \"\";"));
+        assert!(HTML.contains(
+            r#"${s.updating ? upgradePanel(s) : isFirstCreate(s) ? provisionPanel(s, SPACE_STEPS) : ""}"#
+        ));
+        assert!(HTML.contains(
+            r#"${w.updating ? upgradePanel(w) : isFirstCreate(w) ? provisionPanel(w, WORKER_STEPS) : ""}"#
+        ));
+        assert!(
+            HTML.contains("return spaces.some(s => s.kind !== \"template\" && isFirstCreate(s));")
+        );
+        assert!(HTML.contains("if (!isFirstCreate(obj)) return;"));
+        assert!(!HTML.contains("window.MOCK"));
+        assert!(!HTML.contains("MOCK_TIME_SCALE"));
+    }
+
+    #[test]
+    fn chrome_audit_patches_upgrade_in_place() {
+        assert!(
+            !HTML.contains("if (on.id === \"audit\") { renderAudit(); return; }"),
+            "audit must patch upgrade in place, not remount"
+        );
+        assert!(HTML.contains("if (on.id === \"audit\") {"));
+        assert!(HTML.contains("patchList(on, rows, auditPick, \"data-audit\""));
+        assert!(HTML.contains("data-for=\"${s ? s.name : \"\"}\""));
+        assert!(!HTML.contains("data-for=\"${s ? esc(s.name)"));
+        assert!(HTML.contains("listEl.dataset.names = namesKey(rows);"));
+        assert!(HTML.contains("if (s) applyUpdating(s);"));
+        assert!(!HTML.contains("age > 90000"));
+        assert!(HTML.contains("function restoreMs(obj)"));
+        assert!(HTML.contains("if (vid && vid.paused) vid.play()"));
+        assert!(!HTML.contains("window.MOCK"));
     }
 }
