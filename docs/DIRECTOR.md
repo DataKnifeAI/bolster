@@ -63,7 +63,9 @@ touched. Overlay STS `gateway` is the clone template (`replicas:
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.
 Inspect TTS (`PUT /api/spaces/{name}/tts`) writes `{name}-config` `tts:` /
-`voice.auto_tts` and remounts that space. API keys stay off the list payload
+`voice.auto_tts` and remounts that space. Preview (`POST /api/spaces/{name}/tts/preview`)
+speaks Edge Neural from the form and does not remount. Other providers 400.
+API keys stay off the list payload
 (`has_key` only). First-time model setup is Hermes Web; Advanced has Reset
 Model. Director reads `model.provider` /
 `model.default` from `{name}-config` and can PUT the default. One OpenAI-compatible
