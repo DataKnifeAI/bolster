@@ -257,4 +257,15 @@ mod tests {
         assert!(!HTML.contains("const MOCK"));
         assert!(!HTML.contains("MOCK_SEED"));
     }
+
+    #[test]
+    fn chrome_tts_preview_speaker() {
+        assert!(HTML.contains("data-tts-preview"));
+        assert!(HTML.contains("function previewTts("));
+        assert!(HTML.contains("Preview voice"));
+        assert!(HTML.contains("ic.speaker"));
+        assert!(HTML.contains("/tts/preview"));
+        assert!(HTML.contains("Stop preview"));
+        assert!(!HTML.contains("classList.add(\"busy\")"));
+    }
 }

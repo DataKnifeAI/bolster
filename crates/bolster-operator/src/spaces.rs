@@ -763,9 +763,11 @@ pub fn disk_expands(current: &str, want: &str) -> bool {
     mem_mi(want) > mem_mi(current)
 }
 
+#[path = "edge_gec.rs"]
+mod edge_gec;
 #[path = "tts.rs"]
 mod tts;
-pub use tts::{set_tts, tts_from_yaml, TtsSettings};
+pub use tts::{preview_edge, preview_plan, set_tts, tts_from_yaml, TtsSettings};
 
 #[cfg(test)]
 mod tests {

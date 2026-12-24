@@ -951,6 +951,7 @@ const ic = {
   up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12l5 5 9-9"/></svg>',
   save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h8V4"/><path d="M8 15h8v5H8z"/></svg>',
+  speaker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.54 8.46a5 5 0 010 7.07M18.07 5.93a9 9 0 010 12.14"/></svg>',
   space: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>',
   minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>',
   get: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 20h14"/></svg>',
@@ -1950,11 +1951,56 @@ function ttsPanel(s) {
           <div id="tts-extra">${ttsExtra(t.provider, t)}</div>
         </div>
         <div class="actions" style="margin:12px 0 0; justify-content: flex-start;">
-          <button type="submit" class="btn primary icon" aria-label="Save TTS">${ic.save}</button>
+          <button type="button" class="btn icon" data-tts-preview="${esc(s.name)}" aria-label="Preview voice">${ic.speaker}</button><button type="submit" class="btn primary icon" aria-label="Save TTS">${ic.save}</button>
         </div>
       </form>
       </div>
     </details>`;
+}
+let ttsAudio = null;
+let ttsPreviewCtl = null;
+function stopTtsPreview() {
+  if (ttsAudio) { ttsAudio.pause(); ttsAudio.removeAttribute("src"); ttsAudio.load(); ttsAudio = null; }
+  if (ttsPreviewCtl) {
+    ttsPreviewCtl.disabled = false;
+    ttsPreviewCtl.innerHTML = ic.speaker;
+    ttsPreviewCtl.setAttribute("aria-label", "Preview voice");
+    ttsPreviewCtl = null;
+  }
+}
+function previewTts(name, btn) {
+  const form = btn.closest("form[data-tts]");
+  if (!form) return;
+  if (ttsPreviewCtl === btn && ttsAudio) { stopTtsPreview(); return; }
+  stopTtsPreview();
+  const body = readTtsForm(form);
+  if (body.provider !== "edge") {
+    toast("preview uses Edge · live would call " + body.provider);
+    return;
+  }
+  ttsPreviewCtl = btn;
+  btn.disabled = true;
+  fetch("/api/spaces/" + encodeURIComponent(name) + "/tts/preview", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(Object.assign({}, body, { text: "This is a preview of this space's voice." })),
+  }).then(async r => {
+    if (!r.ok) {
+      const t = await r.text();
+      let msg = t;
+      try { const j = JSON.parse(t); if (j.error) msg = j.error; } catch (_) {}
+      throw new Error(msg || r.status);
+    }
+    return r.blob();
+  }).then(blob => {
+    const url = URL.createObjectURL(blob);
+    ttsAudio = new Audio(url);
+    ttsAudio.onended = () => { URL.revokeObjectURL(url); stopTtsPreview(); };
+    btn.disabled = false;
+    btn.innerHTML = ic.stop;
+    btn.setAttribute("aria-label", "Stop preview");
+    return ttsAudio.play();
+  }).catch(err => { stopTtsPreview(); toast(String(err.message || err)); });
 }
 function saveTts(name, form) {
   const s = spaces.find(x => x.name === name);
@@ -2606,6 +2652,8 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
+  const prev = e.target.closest("[data-tts-preview]");
+  if (prev) { e.preventDefault(); previewTts(prev.dataset.ttsPreview, prev); return; }
   const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-back],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-reset],[data-reset-ok],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();

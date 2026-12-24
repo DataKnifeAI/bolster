@@ -41,13 +41,13 @@ use crate::spaces::{
     allowed_connect_addr, container_resources, default_settings, disk_expands, hermes_image,
     image_tag, is_hermes_gateway_sts, is_sts_data_pvc, is_worker_sts, llm_id,
     migrate_shipped_templates, next_worker_name, openai_endpoint, openai_models_url, parse_model,
-    parse_openai_api_key, parse_openai_base_url, pvc_name, requests_for, set_model_default,
-    set_openai_compat, set_subscription, set_tts, size_fits, size_from_limits, space_config_name,
-    sts_name_from_pod, tts_from_yaml, yaml_provider, Settings, SizeReq, SizeTpl, TtsSettings,
-    BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM,
-    JOB_ANNOTATION, MODEL_PINNED_ANNOTATION, OWNER_ANNOTATION, PROJECT_ANNOTATION,
-    SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT,
-    SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
+    parse_openai_api_key, parse_openai_base_url, preview_edge, preview_plan, pvc_name,
+    requests_for, set_model_default, set_openai_compat, set_subscription, set_tts, size_fits,
+    size_from_limits, space_config_name, sts_name_from_pod, tts_from_yaml, yaml_provider, Settings,
+    SizeReq, SizeTpl, TtsSettings, BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE,
+    GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION, MODEL_PINNED_ANNOTATION, OWNER_ANNOTATION,
+    PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME,
+    SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -339,6 +339,7 @@ fn router(app: App) -> Router {
         .route("/api/spaces/{name}/size-request", post(request_size))
         .route("/api/spaces/{name}/model", put(put_model))
         .route("/api/spaces/{name}/tts", put(put_tts))
+        .route("/api/spaces/{name}/tts/preview", post(post_tts_preview))
         .route("/api/spaces/{name}/models", get(list_space_models))
         .route("/api/spaces/{name}/models/probe", post(probe_space_models))
         .route("/api/spaces/{name}/image", put(put_space_image))
@@ -651,6 +652,7 @@ fn status_for(err: &anyhow::Error) -> StatusCode {
         || m.contains("not a fleet")
         || m.contains("not a Hermes")
         || m.contains("not applied")
+        || m.contains("preview uses")
     {
         StatusCode::BAD_REQUEST
     } else if m.contains("Hub tags unavailable") {
@@ -820,6 +822,31 @@ async fn put_tts(
     match patch_tts(&app, &name, &body).await {
         Ok(spaces) => spaces_ok(spaces),
         Err(err) => fail(status_for(&err), err),
+    }
+}
+
+async fn post_tts_preview(
+    State(app): State<Arc<App>>,
+    Extension(sess): Extension<Session>,
+    Path(name): Path<String>,
+    Json(body): Json<TtsSettings>,
+) -> Response {
+    if let Some(r) = deny_space(&app, &sess, &name).await {
+        return r;
+    }
+    match preview_plan(&body) {
+        Err(err) => fail(status_for(&err), err),
+        Ok((voice, text)) => match preview_edge(&voice, &text).await {
+            Ok(bytes) => (
+                [
+                    (header::CONTENT_TYPE, "audio/mpeg"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                bytes,
+            )
+                .into_response(),
+            Err(err) => fail(StatusCode::BAD_GATEWAY, err),
+        },
     }
 }
 
@@ -3924,6 +3951,11 @@ mod tests {
         assert!(HTML.contains("<summary>TTS</summary>"));
         assert!(HTML.contains("function ttsPanel("));
         assert!(HTML.contains("function saveTts("));
+        assert!(HTML.contains("data-tts-preview"));
+        assert!(HTML.contains("function previewTts("));
+        assert!(HTML.contains("Preview voice"));
+        assert!(HTML.contains("ic.speaker"));
+        assert!(HTML.contains("/tts/preview"));
         assert!(HTML.contains("ttsDraft"));
         assert!(HTML.contains("data-tts-pick"));
         assert!(HTML.contains("en-US-AriaNeural"));
