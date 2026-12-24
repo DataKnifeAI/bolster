@@ -4006,6 +4006,15 @@ mod tests {
         assert!(HTML.contains("function sizeSelect(s)"));
         assert!(HTML.contains("select[data-admin-size]"));
         assert!(!HTML.contains("${admin ? sizeControls(s, true) : \"\"}"));
+        assert!(HTML.contains("function markRestarting"));
+        assert!(HTML.contains("const RESTART_STEPS"));
+        assert!(HTML.contains("function updateSteps"));
+        assert!(!HTML.contains("class=\"btn icon busy\""));
+        assert!(!HTML.contains(".btn.icon.busy svg { animation: pluspin"));
+        assert!(HTML.contains("s.updating ? \"\" : `<div class=\"actions\">"));
+        assert!(HTML.contains(
+            "w.updating || w.phase === \"provisioning\" ? \"\" : `<div class=\"stats\">"
+        ));
     }
 
     #[test]

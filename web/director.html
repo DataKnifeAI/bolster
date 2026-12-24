@@ -137,11 +137,11 @@
   .btn.danger:hover { border-color: var(--danger); }
   .btn.danger.fill { background: var(--danger); border-color: var(--danger); color: #fff; }
   .btn:disabled { opacity: .4; cursor: not-allowed; }
-  .btn.primary.icon.busy:disabled, .btn.icon.busy:disabled { opacity: 1; cursor: wait; }
-  .btn.primary.icon.busy svg, .btn.icon.busy svg { animation: pluspin .8s linear infinite; }
+  .btn.primary.icon.busy:disabled { opacity: 1; cursor: wait; }
+  .btn.primary.icon.busy svg { animation: pluspin .8s linear infinite; }
   @keyframes pluspin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
-    .btn.primary.icon.busy svg, .btn.icon.busy svg, .dot.live, .progress i { animation: none; }
+    .btn.primary.icon.busy svg, .dot.live, .progress i { animation: none; }
     .upgrade-mascot video { display: none; }
   }
   .spaces { display: grid; grid-template-columns: 260px 1fr; min-height: 100%; }
@@ -682,9 +682,11 @@ let hermesLatest = "";
 let HERMES_TAGS = [];
 const updatingAt = {};
 const updatingFrom = {};
+const updatingMode = {};
 function clearUpdating(name) {
   delete updatingAt[name];
   delete updatingFrom[name];
+  delete updatingMode[name];
 }
 function resolveHermes() {
   return hermesChannel && hermesChannel !== "latest" ? hermesChannel : hermesLatest;
@@ -794,7 +796,12 @@ function markUpdating(name) {
     updatingAt[name] = Date.now();
     const x = spaces.find(s => s.name === name) || workers.find(w => w.name === name);
     updatingFrom[name] = imageTag((x || {}).image);
+    updatingMode[name] = "upgrade";
   }
+}
+function markRestarting(name) {
+  markUpdating(name);
+  updatingMode[name] = "restart";
 }
 function applyUpdating(x) {
   if (!updatingAt[x.name]) return x;
@@ -805,7 +812,10 @@ function applyUpdating(x) {
     return x;
   }
   const target = resolveHermes();
-  const ready = imageTag(x.image) === target && (x.phase === "running" || x.phase === "stopped");
+  x._mode = updatingMode[x.name] || "upgrade";
+  const ready = x._mode === "restart"
+    ? x.phase === "running"
+    : imageTag(x.image) === target && (x.phase === "running" || x.phase === "stopped");
   if (ready && age > 2000) {
     clearUpdating(x.name);
     x.updating = false;
@@ -862,7 +872,7 @@ function imageDrift(s) {
   return s && s.kind !== "template" && !!want && imageTag(s.image) !== want;
 }
 function spaceSub(x) {
-  if (x.updating) return provisionStepLabel(x, IMAGE_STEPS);
+  if (x.updating) return provisionStepLabel(x, updateSteps(x));
   if (x.phase === "provisioning") return provisionStepLabel(x, stepsFor(x));
   return "";
 }
@@ -897,7 +907,7 @@ let oauthTimer = 0;
 let signedIn = false;
 let createBusy = false;
 function spaceCreating() {
-  return spaces.some(s => s.kind !== "template" && s.phase === "provisioning");
+  return spaces.some(s => s.kind !== "template" && s.phase === "provisioning" && !s.updating);
 }
 function createInFlight() { return createBusy || spaceCreating(); }
 let spacesPollTimer = 0;
@@ -1303,9 +1313,10 @@ function deleteSpace(name) {
 function toggle(name) {
   const s = spaces.find(x => x.name === name);
   if (!s || !s.owner) return;
+  if (s.phase === "stopped") markRestarting(name);
   apiJson("/api/spaces/" + encodeURIComponent(name) + "/toggle", { method: "POST" })
-    .then(data => { applySpaces(data); toast(name + " updated"); render(); })
-    .catch(err => toast(String(err.message || err)));
+    .then(data => { applySpaces(data); toast(name + " updated"); patchLive(); })
+    .catch(err => { clearUpdating(name); toast(String(err.message || err)); patchLive(); });
 }
 function nextHash() {
   for (let i = 0; i < 16; i++) {
@@ -1317,11 +1328,19 @@ function nextHash() {
 const SPACE_STEPS = ["Clone template", "Volume", "Start instance", "Publish URL"];
 const WORKER_STEPS = ["Clone template", "Volume", "Start instance"];
 const IMAGE_STEPS = ["Pull image", "Restart instance", "Health check"];
+const RESTART_STEPS = ["Start instance", "Health check"];
+function updateSteps(obj) {
+  return obj && obj._mode === "restart" ? RESTART_STEPS : IMAGE_STEPS;
+}
 function stepsFor(obj) {
-  return obj && obj.updating ? IMAGE_STEPS : SPACE_STEPS;
+  return obj && obj.updating ? updateSteps(obj) : SPACE_STEPS;
 }
 function createStep(obj, steps) {
   if (obj && obj.updating) {
+    if (obj._mode === "restart") {
+      if (obj.phase !== "running") return 0;
+      return Math.min(1, steps.length - 1);
+    }
     const target = resolveHermes();
     const tag = imageTag(obj.image);
     if (tag !== target) return 0;
@@ -1352,12 +1371,17 @@ function hermesMascot() {
 }
 function upgradePanel(obj) {
   if (!obj || !obj.updating) return "";
-  const n = createStep(obj, IMAGE_STEPS);
-  const label = IMAGE_STEPS[Math.min(n, IMAGE_STEPS.length - 1)];
+  const steps = updateSteps(obj);
+  const n = createStep(obj, steps);
+  const label = steps[Math.min(n, steps.length - 1)];
   const from = obj._from || imageTag(obj.image);
   const to = resolveHermes();
+  const restart = obj._mode === "restart";
+  const head = restart
+    ? `<span class="to">Restart</span>`
+    : `<span class="from">${esc(from)}</span><span class="via">→</span><span class="to">${esc(to)}</span>`;
   return `<div class="upgrade" data-upgrade="${esc(obj.name)}">
-    <div class="upgrade-h"><span class="from">${esc(from)}</span><span class="via">→</span><span class="to">${esc(to)}</span></div>
+    <div class="upgrade-h">${head}</div>
     ${hermesMascot()}
     <p class="upgrade-status" aria-live="polite">${esc(label)}</p>
     <div class="upgrade-track" role="progressbar" aria-valuetext="${esc(label)}"><b style="width:${upgradePct(n)}%"></b></div>
@@ -1838,7 +1862,7 @@ function inspect(s, admin) {
     <div class="inspect-h">
       <h2>${esc(inspectTitle(s))}</h2>
     </div>
-    <div class="actions">
+    ${s.updating ? "" : `<div class="actions">
       <div class="pack">
         <button type="button" class="btn primary icon" data-open="${esc(s.web || s.url)}" aria-label="Hermes Web">${ic.web}</button>
         <button type="button" class="btn icon" data-copy="${esc(s.url)}" aria-label="Copy machine URL">${ic.copy}</button>
@@ -1848,14 +1872,14 @@ function inspect(s, admin) {
         ${mineIt || admin ? `<button type="button" class="btn icon" data-reset="${s.name}" aria-label="Reset Hermes">${ic.reset}</button>` : ""}
         ${mineIt || admin ? `<button type="button" class="btn danger icon" data-delete="${s.name}" data-kind="space" aria-label="Delete">${ic.trash}</button>` : ""}
         ${mineIt && !admin ? sizeReqBtn(s) : ""}${admin ? sizeSelect(s) : ""}
-        ${mineIt || admin ? (s.updating ? `<button type="button" class="btn icon busy" disabled aria-label="Updating to ${esc(resolveHermes())}">${ic.get}</button>` : (imageDrift(s) && s.phase !== "provisioning" ? `<button type="button" class="btn icon" data-image="${s.name}" data-kind="space" aria-label="Update to ${esc(resolveHermes())}">${ic.get}</button>` : "")) : ""}
-        ${s.updating ? "" : (imageDrift(s) && s.phase !== "provisioning" ? `<span class="tag">update available</span>` : "")}
+        ${(mineIt || admin) && imageDrift(s) && s.phase !== "provisioning" ? `<button type="button" class="btn icon" data-image="${s.name}" data-kind="space" aria-label="Update to ${esc(resolveHermes())}">${ic.get}</button>` : ""}
+        ${imageDrift(s) && s.phase !== "provisioning" ? `<span class="tag">update available</span>` : ""}
         ${pending ? `<span class="tag">${pending.to} pending</span>` : ""}
       </div>
-    </div>
+    </div>`}
     ${s.updating ? upgradePanel(s) : provisionPanel(s, SPACE_STEPS)}
-    ${s.phase === "provisioning" && !s.updating ? "" : (mineIt || admin ? usagePanel(s) : spaceStats(s))}
-    ${mineIt ? connectPanel(s) : ""}${mineIt || admin ? "" : `<p class="note">${s.note || "Owner sets this space up on Hermes Web."}</p>`}`;
+    ${s.updating || s.phase === "provisioning" ? "" : (mineIt || admin ? usagePanel(s) : spaceStats(s))}
+    ${s.updating || s.phase === "provisioning" ? "" : (mineIt ? connectPanel(s) : "")}${!s.updating && !(mineIt || admin) ? `<p class="note">${s.note || "Owner sets this space up on Hermes Web."}</p>` : ""}`;
 }
 function renderSpaces() {
   const list = mine();
@@ -2030,9 +2054,11 @@ function createWorkerSheet() {
   el.innerHTML = `<div class="sheet wide"><h2 id="oauth-title">New worker</h2>${workerForm(blankWorker({ title: "Tang RSI" }), true)}</div>`;
 }
 function toggleWorker(name) {
+  const w = workers.find(x => x.name === name);
+  if (w && w.phase === "stopped") markRestarting(name);
   apiJson("/api/workers/" + encodeURIComponent(name) + "/toggle", { method: "POST" })
-    .then(data => { applyWorkers(data); toast(name + " updated"); render(); })
-    .catch(err => toast(String(err.message || err)));
+    .then(data => { applyWorkers(data); toast(name + " updated"); patchLive(); })
+    .catch(err => { clearUpdating(name); toast(String(err.message || err)); patchLive(); });
 }
 function deleteWorker(name) {
   closeOauth();
@@ -2046,7 +2072,7 @@ function inspectWorker(w) {
     <div class="inspect-h">
       <h2>${w.title}</h2>
     </div>
-    <div class="actions">
+    ${w.updating ? "" : `<div class="actions">
       <div class="pack">
         ${w.board ? `<button type="button" class="btn primary icon" data-open="${w.board}" aria-label="Open board">${ic.web}</button>` : ""}
         ${w.board ? `<button type="button" class="btn icon" data-copy="${w.board}" aria-label="Copy board URL">${ic.copy}</button>` : ""}
@@ -2060,12 +2086,12 @@ function inspectWorker(w) {
       <div class="pack">
         <button type="button" class="btn icon ${stopped ? "start" : "stop"}" data-${stopped ? "w-start" : "stop"}="${w.name}" data-kind="worker" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
         <button type="button" class="btn danger icon" data-delete="${w.name}" data-kind="worker" aria-label="Delete">${ic.trash}</button>
-        ${w.updating ? `<button type="button" class="btn icon busy" disabled aria-label="Updating to ${esc(resolveHermes())}">${ic.get}</button>` : (imageDrift(w) && w.phase !== "provisioning" ? `<button type="button" class="btn icon" data-image="${w.name}" data-kind="worker" aria-label="Update to ${esc(resolveHermes())}">${ic.get}</button>` : "")}
-        ${w.updating ? "" : (imageDrift(w) && w.phase !== "provisioning" ? `<span class="tag">update available</span>` : "")}
+        ${imageDrift(w) && w.phase !== "provisioning" ? `<button type="button" class="btn icon" data-image="${w.name}" data-kind="worker" aria-label="Update to ${esc(resolveHermes())}">${ic.get}</button>` : ""}
+        ${imageDrift(w) && w.phase !== "provisioning" ? `<span class="tag">update available</span>` : ""}
       </div>
-    </div>
+    </div>`}
     ${w.updating ? upgradePanel(w) : provisionPanel(w, WORKER_STEPS)}
-    <div class="stats">
+    ${w.updating || w.phase === "provisioning" ? "" : `<div class="stats">
       ${statsGroup("Worker", [
         ["Status", `<span class="st ${w.phase}">${w.phase}</span>`],
         ["Class", w.klass],
@@ -2085,7 +2111,7 @@ function inspectWorker(w) {
     <details class="adv fleet-set"${fleetSetOpen ? " open" : ""}>
       <summary>Settings</summary>
       <div class="adv-body">${workerForm(w, false)}</div>
-    </details>`;
+    </details>`}`;
 }
 function renderFleet() {
   const fold = $("fleet").querySelector("details.fleet-set");
@@ -2126,8 +2152,9 @@ function applyFolds(root, o) {
 }
 function patchUpgrade(root, obj) {
   if (!root || !obj || !obj.updating) return;
-  const n = createStep(obj, IMAGE_STEPS);
-  const label = IMAGE_STEPS[Math.min(n, IMAGE_STEPS.length - 1)];
+  const steps = updateSteps(obj);
+  const n = createStep(obj, steps);
+  const label = steps[Math.min(n, steps.length - 1)];
   let box = root.querySelector(".upgrade");
   if (!box) {
     const wrap = document.createElement("div");
@@ -2233,7 +2260,7 @@ function patchLive() {
     if (w) selectedWorker = w.name;
     const box = on.querySelector(".inspect");
     const wasPhase = box && box.dataset.phase;
-    if (!box || box.dataset.for !== (w ? w.name : "") || !patchList(on, workers, selectedWorker, "data-w-pick", x => x.title, x => x.updating ? provisionStepLabel(x, IMAGE_STEPS) : (x.phase === "provisioning" ? provisionStepLabel(x, WORKER_STEPS) : ""))) {
+    if (!box || box.dataset.for !== (w ? w.name : "") || !patchList(on, workers, selectedWorker, "data-w-pick", x => x.title, x => x.updating ? provisionStepLabel(x, updateSteps(x)) : (x.phase === "provisioning" ? provisionStepLabel(x, WORKER_STEPS) : ""))) {
       renderFleet();
       return;
     }
