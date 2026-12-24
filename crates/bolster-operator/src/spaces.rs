@@ -767,10 +767,11 @@ pub fn disk_expands(current: &str, want: &str) -> bool {
 mod edge_gec;
 #[path = "tts.rs"]
 mod tts;
-pub use tts::{preview_edge, preview_plan, set_tts, tts_from_yaml, TtsSettings};
+pub use tts::{preview_edge, preview_plan, set_tts, tts_cm_env, tts_view, TtsSettings};
 
 #[cfg(test)]
 mod tests {
+    use super::tts::tts_from_yaml;
     use super::*;
 
     #[test]
@@ -944,18 +945,20 @@ mod tests {
         };
         let out = set_tts(src, &patch).unwrap();
         assert!(out.contains("provider: \"elevenlabs\""));
+        assert!(out.contains("elevenlabs:"));
         assert!(out.contains("voice_id: \"pNInz6obpgDQGcFmaJgB\""));
         assert!(out.contains("model_id: \"eleven_multilingual_v2\""));
-        assert!(out.contains(&format!("api_key: \"{key_fixture}\"")));
+        assert!(!out.contains("api_key:"));
         assert!(out.contains("auto_tts: true"));
         assert!(out.contains("auto_tts_mode: all"));
         let view = tts_from_yaml(&out);
         assert_eq!(view.provider, "elevenlabs");
-        assert!(view.has_key);
+        assert!(!view.has_key);
         assert!(view.api_key.is_empty());
         patch.api_key.clear();
         let kept = set_tts(&out, &patch).unwrap();
-        assert!(kept.contains(&key_fixture));
+        assert!(!kept.contains(&key_fixture));
+        assert!(!kept.contains("api_key:"));
         let colon = set_tts(
             src,
             &TtsSettings {
@@ -1005,7 +1008,8 @@ mod tests {
         .unwrap();
         assert!(out.contains("    tts:"));
         assert!(out.contains("      provider: \"edge\""));
-        assert!(out.contains("      voice: \"en-IE-EmilyNeural\""));
+        assert!(out.contains("      edge:"));
+        assert!(out.contains("        voice: \"en-IE-EmilyNeural\""));
         assert!(out.contains("      auto_tts: false"));
         assert!(out.contains("      auto_tts_mode: voice_only"));
         assert!(out.contains("      extra: keep"));
@@ -1013,5 +1017,85 @@ mod tests {
         assert_eq!(view.voice, "en-IE-EmilyNeural");
         assert!(!view.auto_tts);
         assert_eq!(view.auto_tts_mode, "voice_only");
+    }
+
+    #[test]
+    fn set_tts_elevenlabs_nests_hermes_block_and_keeps_key_off_yaml() {
+        let src = concat!(
+            "model:\n  provider: nous\n",
+            "tts:\n  provider: edge\n",
+            "voice:\n  auto_tts: true\n  auto_tts_mode: all\n",
+        );
+        let key_fixture = ["fix", "ture-key"].concat();
+        let patch = TtsSettings {
+            provider: "elevenlabs".into(),
+            auto_tts: true,
+            auto_tts_mode: "all".into(),
+            voice_id: "pNInz6obpgDQGcFmaJgB".into(),
+            model_id: "eleven_multilingual_v2".into(),
+            api_key: key_fixture.clone(),
+            ..TtsSettings::default()
+        };
+        let out = set_tts(src, &patch).unwrap();
+        assert!(out.contains("provider: \"elevenlabs\""));
+        assert!(out.contains("elevenlabs:"));
+        assert!(out.contains("voice_id: \"pNInz6obpgDQGcFmaJgB\""));
+        assert!(out.contains("model_id: \"eleven_multilingual_v2\""));
+        assert!(!out.contains("api_key:"));
+        let view = tts_from_yaml(&out);
+        assert_eq!(view.provider, "elevenlabs");
+        assert_eq!(view.voice_id, "pNInz6obpgDQGcFmaJgB");
+        assert_eq!(view.model_id, "eleven_multilingual_v2");
+        assert!(!view.has_key);
+        assert!(view.api_key.is_empty());
+        let env = tts_cm_env(&patch, src, None).expect("env");
+        assert_eq!(env.0, "ELEVENLABS_API_KEY");
+        assert_eq!(env.1, key_fixture);
+        let mut data = std::collections::BTreeMap::new();
+        data.insert("ELEVENLABS_API_KEY".into(), env.1.clone());
+        let shown = tts_view(&out, Some(&data));
+        assert!(shown.has_key);
+        assert!(shown.api_key.is_empty());
+        let empty_patch = TtsSettings {
+            provider: "elevenlabs".into(),
+            voice_id: "pNInz6obpgDQGcFmaJgB".into(),
+            ..TtsSettings::default()
+        };
+        assert!(tts_cm_env(&empty_patch, &out, Some(&data)).is_none());
+        let leftover = concat!(
+            "tts:\n  provider: elevenlabs\n  api_key: \"",
+            "fix",
+            "ture-key",
+            "\"\n",
+        );
+        let migrated = tts_cm_env(&empty_patch, leftover, None).expect("migrate");
+        assert_eq!(migrated.0, "ELEVENLABS_API_KEY");
+        assert_eq!(migrated.1, ["fix", "ture-key"].concat());
+    }
+
+    #[test]
+    fn set_tts_edge_nests_voice() {
+        let src = "tts:\n  provider: piper\n";
+        let out = set_tts(
+            src,
+            &TtsSettings {
+                provider: "edge".into(),
+                voice: "en-US-AriaNeural".into(),
+                ..TtsSettings::default()
+            },
+        )
+        .unwrap();
+        assert!(out.contains("edge:"));
+        assert!(out.contains("voice: \"en-US-AriaNeural\""));
+        assert_eq!(tts_from_yaml(&out).voice, "en-US-AriaNeural");
+        assert!(tts_cm_env(
+            &TtsSettings {
+                provider: "edge".into(),
+                ..TtsSettings::default()
+            },
+            src,
+            None
+        )
+        .is_none());
     }
 }

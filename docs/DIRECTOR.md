@@ -63,7 +63,11 @@ touched. Overlay STS `gateway` is the clone template (`replicas:
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.
 Inspect TTS (`PUT /api/spaces/{name}/tts`) writes `{name}-config` `tts:` /
-`voice.auto_tts` and remounts that space. Preview (`POST /api/spaces/{name}/tts/preview`)
+`voice.auto_tts` and remounts that space. ElevenLabs/xAI keys land as ConfigMap
+data `ELEVENLABS_API_KEY` / `XAI_API_KEY` (not yaml `tts.api_key`; Hermes
+ignores that field) and as optional `configMapKeyRef` on the hermes container.
+Nested `tts.elevenlabs.*` / `tts.xai.*` / `tts.edge.*` match Hermes. Preview
+(`POST /api/spaces/{name}/tts/preview`)
 speaks Edge Neural from the form and does not remount. Other providers 400.
 API keys stay off the list payload
 (`has_key` only). First-time model setup is Hermes Web; Advanced has Reset

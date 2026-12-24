@@ -43,11 +43,11 @@ use crate::spaces::{
     migrate_shipped_templates, next_worker_name, openai_endpoint, openai_models_url, parse_model,
     parse_openai_api_key, parse_openai_base_url, preview_edge, preview_plan, pvc_name,
     requests_for, set_model_default, set_openai_compat, set_subscription, set_tts, size_fits,
-    size_from_limits, space_config_name, sts_name_from_pod, tts_from_yaml, yaml_provider, Settings,
-    SizeReq, SizeTpl, TtsSettings, BOARD_ANNOTATION, CLASS_ANNOTATION, DEFAULT_SPACE_SIZE,
-    GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION, MODEL_PINNED_ANNOTATION, OWNER_ANNOTATION,
-    PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION, SLICE0_NAME,
-    SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
+    size_from_limits, space_config_name, sts_name_from_pod, tts_cm_env, tts_view, yaml_provider,
+    Settings, SizeReq, SizeTpl, TtsSettings, BOARD_ANNOTATION, CLASS_ANNOTATION,
+    DEFAULT_SPACE_SIZE, GATEWAY_APP, GATEWAY_CONFIG_CM, JOB_ANNOTATION, MODEL_PINNED_ANNOTATION,
+    OWNER_ANNOTATION, PROJECT_ANNOTATION, SCHEDULE_ANNOTATION, SETTINGS_CM, SIZE_ANNOTATION,
+    SLICE0_NAME, SPACE_LABEL, SPACE_TLS_CERT, SPACE_TLS_SECRET, TITLE_ANNOTATION, WORKER_LABEL,
 };
 use crate::stats::{STATS_CONTAINER, STATS_PORT, STATS_PULL_SECRET};
 
@@ -906,10 +906,14 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
         Err(_) => Vec::new(),
     };
     let mut yaml_by_cm = std::collections::BTreeMap::new();
+    let mut cm_data = std::collections::BTreeMap::new();
     for cm in cms {
         if let Some(name) = cm.metadata.name.clone() {
-            if let Some(y) = cm.data.as_ref().and_then(|d| d.get("config.yaml")).cloned() {
-                yaml_by_cm.insert(name, y);
+            if let Some(data) = cm.data.clone() {
+                if let Some(y) = data.get("config.yaml").cloned() {
+                    yaml_by_cm.insert(name.clone(), y);
+                }
+                cm_data.insert(name, data);
             }
         }
     }
@@ -1026,7 +1030,7 @@ async fn load_spaces(app: &App) -> anyhow::Result<Vec<SpaceView>> {
                 "space".into()
             },
             llm,
-            tts: tts_from_yaml(&yaml),
+            tts: tts_view(&yaml, cm_data.get(&space_config_name(&name))),
             usage: u,
             tls: tls.clone(),
             procs: procs.get(&name).cloned().unwrap_or_default(),
@@ -1328,8 +1332,48 @@ fn clone_sts(
     v["spec"]["selector"]["matchLabels"][SPACE_LABEL] = json!(name);
     v["spec"]["template"]["metadata"]["labels"][SPACE_LABEL] = json!(name);
     pin_config_volume(&mut v, config_cm)?;
+    inject_tts_env(&mut v, config_cm);
     inject_stats_sidecar(&mut v, stats_image);
     Ok(serde_json::from_value(v)?)
+}
+
+const HERMES_CONTAINER: &str = "hermes";
+const TTS_ENV_KEYS: &[(&str, &str)] = &[
+    ("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY"),
+    ("XAI_API_KEY", "XAI_API_KEY"),
+];
+
+fn inject_tts_env(sts: &mut Value, config_cm: &str) {
+    let Some(arr) = sts["spec"]["template"]["spec"]["containers"].as_array_mut() else {
+        return;
+    };
+    let Some(c) = arr
+        .iter_mut()
+        .find(|c| c["name"].as_str() == Some(HERMES_CONTAINER))
+    else {
+        return;
+    };
+    if !c["env"].is_array() {
+        c["env"] = json!([]);
+    }
+    let Some(env) = c["env"].as_array_mut() else {
+        return;
+    };
+    for (name, key) in TTS_ENV_KEYS {
+        if env.iter().any(|e| e["name"].as_str() == Some(name)) {
+            continue;
+        }
+        env.push(json!({
+            "name": name,
+            "valueFrom": {
+                "configMapKeyRef": {
+                    "name": config_cm,
+                    "key": key,
+                    "optional": true
+                }
+            }
+        }));
+    }
 }
 
 fn json_named_data(arr: Option<&Vec<Value>>) -> bool {
@@ -2724,28 +2768,27 @@ async fn patch_tts(app: &App, name: &str, body: &TtsSettings) -> anyhow::Result<
         .and_then(|d| d.get("config.yaml"))
         .ok_or_else(|| anyhow::anyhow!("{cm_name} missing config.yaml"))?;
     let yaml = set_tts(src, body)?;
+    let mut data = serde_json::Map::new();
+    data.insert("config.yaml".into(), json!(yaml));
+    if let Some((k, v)) = tts_cm_env(body, src, cm.data.as_ref()) {
+        data.insert(k, json!(v));
+    }
     cm_api
         .patch(
             &cm_name,
             &PatchParams::default(),
-            &Patch::Merge(json!({ "data": { "config.yaml": yaml } })),
+            &Patch::Merge(json!({ "data": data })),
         )
         .await?;
+    let mut v = serde_json::to_value(&item)?;
+    inject_tts_env(&mut v, &cm_name);
+    v["spec"]["template"]["metadata"]["annotations"]["kubectl.kubernetes.io/restartedAt"] =
+        json!(rfc3339_utc_now());
     sts_api
         .patch(
             name,
             &PatchParams::default(),
-            &Patch::Merge(json!({
-                "spec": {
-                    "template": {
-                        "metadata": {
-                            "annotations": {
-                                "kubectl.kubernetes.io/restartedAt": rfc3339_utc_now()
-                            }
-                        }
-                    }
-                }
-            })),
+            &Patch::Merge(json!({ "spec": { "template": v["spec"]["template"] } })),
         )
         .await?;
     load_spaces(app).await
@@ -4326,6 +4369,31 @@ mod tests {
             v["spec"]["template"]["spec"]["containers"][0]["name"],
             "hermes"
         );
+        let env = v["spec"]["template"]["spec"]["containers"][0]["env"]
+            .as_array()
+            .expect("tts env");
+        let eleven = env
+            .iter()
+            .find(|e| e["name"] == "ELEVENLABS_API_KEY")
+            .expect("elevenlabs env");
+        assert_eq!(
+            eleven["valueFrom"]["configMapKeyRef"]["name"],
+            "space-1-config"
+        );
+        assert_eq!(
+            eleven["valueFrom"]["configMapKeyRef"]["key"],
+            "ELEVENLABS_API_KEY"
+        );
+        assert_eq!(eleven["valueFrom"]["configMapKeyRef"]["optional"], true);
+        let xai = env
+            .iter()
+            .find(|e| e["name"] == "XAI_API_KEY")
+            .expect("xai env");
+        assert_eq!(
+            xai["valueFrom"]["configMapKeyRef"]["name"],
+            "space-1-config"
+        );
+        assert_eq!(xai["valueFrom"]["configMapKeyRef"]["optional"], true);
     }
 
     #[test]

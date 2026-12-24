@@ -213,6 +213,69 @@ fn push_field(out: &mut String, pad2: &str, key: &str, value: &str) {
     out.push('\n');
 }
 
+fn push_nested(out: &mut String, pad2: &str, pad3: &str, name: &str, fields: &[(&str, &str)]) {
+    if fields.iter().all(|(_, v)| v.is_empty()) {
+        return;
+    }
+    out.push_str(pad2);
+    out.push_str(name);
+    out.push_str(":\n");
+    for (key, value) in fields {
+        push_field(out, pad3, key, value);
+    }
+}
+
+/// Hermes process env names. Not `tts.api_key` (Hermes ignores that field).
+pub fn tts_env_name(provider: &str) -> Option<&'static str> {
+    match provider {
+        "elevenlabs" => Some("ELEVENLABS_API_KEY"),
+        "xai" => Some("XAI_API_KEY"),
+        _ => None,
+    }
+}
+
+/// Stamp `{name}-config` data with the Hermes env key. Empty patch keeps an
+/// existing ConfigMap key (returns None). Leftover yaml `tts.api_key` migrates.
+pub fn tts_cm_env(
+    patch: &TtsSettings,
+    yaml_before: &str,
+    data: Option<&std::collections::BTreeMap<String, String>>,
+) -> Option<(String, String)> {
+    let name = tts_env_name(patch.provider.trim())?.to_string();
+    let from_patch = patch.api_key.trim();
+    if !from_patch.is_empty() {
+        return Some((name, from_patch.to_string()));
+    }
+    if data
+        .and_then(|d| d.get(&name))
+        .is_some_and(|s| !s.is_empty())
+    {
+        return None;
+    }
+    let leftover = mapping_field(yaml_before, "tts", "api_key");
+    if leftover.is_empty() {
+        None
+    } else {
+        Some((name, leftover))
+    }
+}
+
+pub fn tts_view(
+    yaml: &str,
+    data: Option<&std::collections::BTreeMap<String, String>>,
+) -> TtsSettings {
+    let mut t = tts_from_yaml(yaml);
+    if t.has_key {
+        return t;
+    }
+    if let Some(name) = tts_env_name(&t.provider) {
+        t.has_key = data
+            .and_then(|d| d.get(name))
+            .is_some_and(|s| !s.is_empty());
+    }
+    t
+}
+
 /// Hermes `tts` + `voice.auto_tts` without echoing the API key.
 pub fn tts_from_yaml(yaml: &str) -> TtsSettings {
     let auto_raw = mapping_field(yaml, "voice", "auto_tts");
@@ -222,15 +285,33 @@ pub fn tts_from_yaml(yaml: &str) -> TtsSettings {
         provider: mapping_field(yaml, "tts", "provider"),
         auto_tts: matches!(auto_raw.as_str(), "true" | "yes" | "on" | ""),
         auto_tts_mode: if mode.is_empty() { "all".into() } else { mode },
-        voice: mapping_field(yaml, "tts", "voice"),
-        voice_id: mapping_field(yaml, "tts", "voice_id"),
-        model_id: mapping_field(yaml, "tts", "model_id"),
+        voice: first_nonempty(&[
+            mapping_field(yaml, "edge", "voice"),
+            mapping_field(yaml, "tts", "voice"),
+        ]),
+        voice_id: first_nonempty(&[
+            mapping_field(yaml, "elevenlabs", "voice_id"),
+            mapping_field(yaml, "xai", "voice_id"),
+            mapping_field(yaml, "tts", "voice_id"),
+        ]),
+        model_id: first_nonempty(&[
+            mapping_field(yaml, "elevenlabs", "model_id"),
+            mapping_field(yaml, "tts", "model_id"),
+        ]),
         piper: mapping_field(yaml, "tts", "piper"),
         ref_audio: mapping_field(yaml, "tts", "ref_audio"),
         command: mapping_field(yaml, "tts", "command"),
         has_key: !key.is_empty(),
         api_key: String::new(),
     }
+}
+
+fn first_nonempty(parts: &[String]) -> String {
+    parts
+        .iter()
+        .find(|s| !s.is_empty())
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub fn set_tts(yaml: &str, patch: &TtsSettings) -> anyhow::Result<String> {
@@ -256,30 +337,43 @@ pub fn set_tts(yaml: &str, patch: &TtsSettings) -> anyhow::Result<String> {
         anyhow::ensure!(scalar_ok(value, 256), "invalid {label}");
     }
     anyhow::ensure!(valid_api_key(&patch.api_key), "invalid api_key");
-    let keep_key = mapping_field(yaml, "tts", "api_key");
-    let api_key = if patch.api_key.trim().is_empty() {
-        keep_key
-    } else {
-        patch.api_key.trim().to_string()
-    };
     let at = mapping_indent(yaml);
     let pad = " ".repeat(at);
     let pad2 = " ".repeat(at + 2);
+    let pad3 = " ".repeat(at + 4);
     let mut block = String::new();
     block.push_str(&pad);
     block.push_str("tts:\n");
     push_field(&mut block, &pad2, "provider", provider);
-    push_field(&mut block, &pad2, "voice", patch.voice.trim());
-    push_field(&mut block, &pad2, "voice_id", patch.voice_id.trim());
-    push_field(&mut block, &pad2, "model_id", patch.model_id.trim());
-    push_field(&mut block, &pad2, "piper", patch.piper.trim());
-    push_field(&mut block, &pad2, "ref_audio", patch.ref_audio.trim());
-    push_field(&mut block, &pad2, "command", patch.command.trim());
-    if !api_key.is_empty() {
-        block.push_str(&pad2);
-        block.push_str("api_key: ");
-        block.push_str(&yaml_quoted(&api_key));
-        block.push('\n');
+    match provider {
+        "elevenlabs" => push_nested(
+            &mut block,
+            &pad2,
+            &pad3,
+            "elevenlabs",
+            &[
+                ("voice_id", patch.voice_id.trim()),
+                ("model_id", patch.model_id.trim()),
+            ],
+        ),
+        "xai" => push_nested(
+            &mut block,
+            &pad2,
+            &pad3,
+            "xai",
+            &[("voice_id", patch.voice_id.trim())],
+        ),
+        "edge" => push_nested(
+            &mut block,
+            &pad2,
+            &pad3,
+            "edge",
+            &[("voice", patch.voice.trim())],
+        ),
+        "piper" => push_field(&mut block, &pad2, "piper", patch.piper.trim()),
+        "neutts" => push_field(&mut block, &pad2, "ref_audio", patch.ref_audio.trim()),
+        "command" => push_field(&mut block, &pad2, "command", patch.command.trim()),
+        _ => {}
     }
     let out = replace_mapping_block(yaml, "tts:", &block);
     Ok(set_voice_auto(&out, patch.auto_tts, mode))
