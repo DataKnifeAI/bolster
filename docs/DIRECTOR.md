@@ -62,16 +62,11 @@ touched. Overlay STS `gateway` is the clone template (`replicas:
 0`); overlay does not publish a Slice 0 Ingress. GitLab `deploy-gateway`
 deletes leftover Ingress `gateway` (`apply -k` does not prune).
 Spaces tab hides the clone template (`kind: template`). Audit still lists it.
-Inspect TTS (`PUT /api/spaces/{name}/tts`) writes `{name}-config` `tts:` /
-`voice.auto_tts` and remounts that space. ElevenLabs/xAI keys land as ConfigMap
-data `ELEVENLABS_API_KEY` / `XAI_API_KEY` (not yaml `tts.api_key`; Hermes
-ignores that field) and as optional `configMapKeyRef` on the hermes container.
-Nested `tts.elevenlabs.*` / `tts.xai.*` / `tts.edge.*` match Hermes. Preview
-(`POST /api/spaces/{name}/tts/preview`)
-speaks Edge Neural from the form and does not remount. Other providers 400.
-API keys stay off the list payload
-(`has_key` only). First-time model setup is Hermes Web; Advanced has Reset
-Model. Director reads `model.provider` /
+Hermes Web owns TTS, personality, approvals, timezone, memory, context, image
+input, and raw YAML. Director inspect is Connect plus a confirm-pack **Reset
+Hermes** icon (clone-template restore on that space; PVC stays). Any rewrite of
+`{name}-config` (model, OIDC, image) keeps mapping-indent `tts:` and `voice:`.
+First-time model setup is Hermes Web. Director reads `model.provider` /
 `model.default` from `{name}-config` and can PUT the default. One OpenAI-compatible
 URL (Billet, LiteRT, llama.cpp, or any `/v1`) writes `custom:openai` plus
 `custom_providers[].base_url`; catalog is GET `{base}/models`. Inference stays
@@ -87,8 +82,7 @@ Inspect CTAs: icon-only **Hermes Web** and **Copy machine URL**. Drifted extra
 spaces add a download icon plus pack badge **update available**. Desktop pairing
 stays on Connect (Get Desktop); no inspect deeplink. Pairing is paste HTTPS.
 
-No Catalog pane. No ACP setup. Advanced is owner-only common settings + raw
-`config.yaml`.
+No Catalog pane. No ACP setup. No Advanced fold. No inspect TTS.
 
 ## Session
 
@@ -108,7 +102,7 @@ Hermes grows with the work — on infrastructure you own.* Theme is one 36px
 Auto → Light → Dark icon next to red logout in the pagehead. Live pulse is
 centered in the aside footer.
 
-Inspect packs: Hermes Web / Copy URL, then start/stop, delete, request-increase
+Inspect packs: Hermes Web / Copy URL, then start/stop, Reset Hermes, delete, request-increase
 (larger sets only), plus Update when the instance is behind the resolved Hermes
 tag. Size lives in Space stats (not Host / Runtime). List titles are **Hermes
 \<hash\>** (space, no dash) with a phase dot. Authentik App names match.

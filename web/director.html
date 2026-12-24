@@ -732,9 +732,6 @@ function yamlFor(s) {
     "agent:",
     "  image_input_mode: " + c.image,
     "model_context_length: " + c.context,
-    "tts:\n  provider: " + ((s.tts && s.tts.provider) || "edge"),
-    "voice:\n  auto_tts: " + ((s.tts && s.tts.auto_tts === false) ? "false" : "true"),
-    "  auto_tts_mode: " + ((s.tts && s.tts.auto_tts_mode) || "all"),
   ].join("\n");
 }
 function blankSpace(extra) {
@@ -744,7 +741,6 @@ function blankSpace(extra) {
     size: "small", diskCap: "20Gi",
     procs: [],
     llm: { id: "", model: "", status: "disconnected", catalog: [], source: "", loading: false },
-    tts: defaultTts(),
     cfg: defaultCfg(), yaml: "",
     note: "",
   }, extra);
@@ -822,7 +818,6 @@ function applyUpdating(x) {
 }
 function hydrate(s) {
   const x = blankSpace(s);
-  x.tts = Object.assign(defaultTts(), s.tts || x.tts || {});
   x.yaml = x.yaml || yamlFor(x);
   return applyUpdating(x);
 }
@@ -955,6 +950,7 @@ const ic = {
   space: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="7" height="16" rx="1.5"/><rect x="14" y="4" width="7" height="10" rx="1.5"/></svg>',
   minus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>',
   get: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 20h14"/></svg>',
+  reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8"/><path d="M20 4v4h-4"/></svg>',
 };
 function displayName(s) {
   if (!s) return "";
@@ -1460,10 +1456,10 @@ function confirmReset(name) {
   el.classList.add("on");
   el.innerHTML = `
     <div class="sheet">
-      <h2 id="oauth-title">Reset model</h2>
-      <p class="note">Clears leftover template subscription on ${esc(displayName(s))} only. Next Hermes Web open is first-time setup. PVC stays.</p>
+      <h2 id="oauth-title">Reset Hermes</h2>
+      <p class="note">Restores clone-template Hermes config on ${esc(displayName(s))} only. Next Hermes Web open is first-time setup. PVC stays.</p>
       <div class="pack">
-        <button type="button" class="btn danger" data-reset-ok="${esc(s.name)}">Reset</button>
+        <button type="button" class="btn danger icon" data-reset-ok="${esc(s.name)}" aria-label="Reset Hermes">${ic.reset}</button>
         <button type="button" class="btn" data-oauth-close="1">Cancel</button>
       </div>
     </div>`;
@@ -1601,24 +1597,6 @@ function setOpenai() {
     render();
   }).catch(err => toast(String(err.message || err)));
 }
-function saveCfg(spaceName, form) {
-  const s = spaces.find(x => x.name === spaceName);
-  if (!s || s.owner !== me) return;
-  const fd = new FormData(form);
-  s.cfg = {
-    personality: fd.get("personality"),
-    approvals: fd.get("approvals"),
-    timezone: fd.get("timezone"),
-    memory: fd.get("memory") === "on",
-    context: fd.get("context"),
-    image: fd.get("image"),
-  };
-  const raw = fd.get("yaml");
-  s.yaml = raw && String(raw).trim() ? String(raw) : yamlFor(s);
-  s.last = "just now";
-  toast("config saved on " + s.name);
-  render();
-}
 function heads(force) {
   if (!signedIn) {
     const key = "signin";
@@ -1650,375 +1628,6 @@ function heads(force) {
       ? `<button type="button" class="btn primary icon" data-spin="1" aria-label="Spin worker">${ic.plus}</button>`
       : "";
   $("head").innerHTML = `${back}${plus}<h1>${h}</h1><p>${p}</p><div class="head-end">${headStatus()}</div>`;
-}
-function modelSelect(s) {
-  const leftover = !!(s.llm && (s.llm.cloned || s.llm.attached));
-  if (!leftover) return "";
-  return `<button type="button" class="btn danger" data-reset="${esc(s.name)}">Reset Model</button>`;
-}
-function advanced(s) {
-  const c = s.cfg;
-  return `
-    <details class="adv"${(s.llm && (s.llm.cloned || s.llm.attached)) ? " open" : ""}>
-      <summary>Advanced</summary>
-      <div class="adv-body">
-      <form data-cfg="${s.name}">
-        <div class="fields">
-          <div class="field">
-            <label>Personality</label>
-            <select name="personality">
-              ${["helpful","concise","witty","nerdy"].map(v => `<option ${c.personality===v?"selected":""}>${v}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field">
-            <label>Approvals</label>
-            <select name="approvals">
-              ${["smart","manual","off"].map(v => `<option ${c.approvals===v?"selected":""}>${v}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field">
-            <label>Timezone</label>
-            <input name="timezone" value="${c.timezone}">
-          </div>
-          <div class="field">
-            <label>Memory</label>
-            <select name="memory">
-              <option value="on" ${c.memory?"selected":""}>on</option>
-              <option value="off" ${c.memory?"":"selected"}>off</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Context length</label>
-            <input name="context" value="${c.context}">
-          </div>
-          <div class="field">
-            <label>Image input</label>
-            <select name="image">
-              ${["auto","native","text"].map(v => `<option ${c.image===v?"selected":""}>${v}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field">
-            <label>Raw YAML</label>
-            <textarea name="yaml" spellcheck="false">${s.yaml.replace(/</g,"&lt;")}</textarea>
-          </div>
-        </div>
-        <div class="actions" style="margin:12px 0 0; justify-content: space-between;">
-          <button type="submit" class="btn primary icon" aria-label="Save config">${ic.save}</button>
-          ${modelSelect(s)}
-        </div>
-      </form>
-      </div>
-    </details>`;
-}
-
-const ttsDraft = {};
-function defaultTts() {
-  return {
-    provider: "edge",
-    auto_tts: true,
-    auto_tts_mode: "all",
-    voice: "en-US-AriaNeural",
-    voice_id: "",
-    model_id: "eleven_multilingual_v2",
-    piper: "en_US-lessac-medium",
-    ref_audio: "",
-    command: "",
-    has_key: false,
-    api_key: "",
-  };
-}
-const TTS_PROVIDERS = [
-  { id: "edge", title: "Edge" },
-  { id: "elevenlabs", title: "ElevenLabs" },
-  { id: "xai", title: "xAI" },
-  { id: "piper", title: "Piper" },
-  { id: "neutts", title: "NeuTTS" },
-  { id: "command", title: "Command" },
-];
-const EDGE_VOICES = [{"id":"en-AU-NatashaNeural","title":"en-AU-NatashaNeural \u00b7 Female"},{"id":"en-AU-WilliamMultilingualNeural","title":"en-AU-WilliamMultilingualNeural \u00b7 Male"},{"id":"en-CA-ClaraNeural","title":"en-CA-ClaraNeural \u00b7 Female"},{"id":"en-CA-LiamNeural","title":"en-CA-LiamNeural \u00b7 Male"},{"id":"en-GB-HollieNeural","title":"en-GB-HollieNeural \u00b7 Female"},{"id":"en-GB-OliverNeural","title":"en-GB-OliverNeural \u00b7 Male"},{"id":"en-HK-SamNeural","title":"en-HK-SamNeural \u00b7 Male"},{"id":"en-HK-YanNeural","title":"en-HK-YanNeural \u00b7 Female"},{"id":"en-IE-ConnorNeural","title":"en-IE-ConnorNeural \u00b7 Male"},{"id":"en-IE-EmilyNeural","title":"en-IE-EmilyNeural \u00b7 Female"},{"id":"en-IN-NeerjaExpressiveNeural","title":"en-IN-NeerjaExpressiveNeural \u00b7 Female"},{"id":"en-IN-NeerjaNeural","title":"en-IN-NeerjaNeural \u00b7 Female"},{"id":"en-IN-PrabhatNeural","title":"en-IN-PrabhatNeural \u00b7 Male"},{"id":"en-KE-AsiliaNeural","title":"en-KE-AsiliaNeural \u00b7 Female"},{"id":"en-KE-ChilembaNeural","title":"en-KE-ChilembaNeural \u00b7 Male"},{"id":"en-NG-AbeoNeural","title":"en-NG-AbeoNeural \u00b7 Male"},{"id":"en-NG-EzinneNeural","title":"en-NG-EzinneNeural \u00b7 Female"},{"id":"en-NZ-MitchellNeural","title":"en-NZ-MitchellNeural \u00b7 Male"},{"id":"en-NZ-MollyNeural","title":"en-NZ-MollyNeural \u00b7 Female"},{"id":"en-PH-JamesNeural","title":"en-PH-JamesNeural \u00b7 Male"},{"id":"en-PH-RosaNeural","title":"en-PH-RosaNeural \u00b7 Female"},{"id":"en-SG-LunaNeural","title":"en-SG-LunaNeural \u00b7 Female"},{"id":"en-SG-WayneNeural","title":"en-SG-WayneNeural \u00b7 Male"},{"id":"en-TZ-ElimuNeural","title":"en-TZ-ElimuNeural \u00b7 Male"},{"id":"en-TZ-ImaniNeural","title":"en-TZ-ImaniNeural \u00b7 Female"},{"id":"en-US-AnaNeural","title":"en-US-AnaNeural \u00b7 Female"},{"id":"en-US-AndrewMultilingualNeural","title":"en-US-AndrewMultilingualNeural \u00b7 Male"},{"id":"en-US-AndrewNeural","title":"en-US-AndrewNeural \u00b7 Male"},{"id":"en-US-AriaNeural","title":"en-US-AriaNeural \u00b7 Female"},{"id":"en-US-AvaMultilingualNeural","title":"en-US-AvaMultilingualNeural \u00b7 Female"},{"id":"en-US-AvaNeural","title":"en-US-AvaNeural \u00b7 Female"},{"id":"en-US-BrianMultilingualNeural","title":"en-US-BrianMultilingualNeural \u00b7 Male"},{"id":"en-US-BrianNeural","title":"en-US-BrianNeural \u00b7 Male"},{"id":"en-US-ChristopherNeural","title":"en-US-ChristopherNeural \u00b7 Male"},{"id":"en-US-EmmaMultilingualNeural","title":"en-US-EmmaMultilingualNeural \u00b7 Female"},{"id":"en-US-EmmaNeural","title":"en-US-EmmaNeural \u00b7 Female"},{"id":"en-US-EricNeural","title":"en-US-EricNeural \u00b7 Male"},{"id":"en-US-GuyNeural","title":"en-US-GuyNeural \u00b7 Male"},{"id":"en-US-JennyNeural","title":"en-US-JennyNeural \u00b7 Female"},{"id":"en-US-MichelleNeural","title":"en-US-MichelleNeural \u00b7 Female"},{"id":"en-US-RogerNeural","title":"en-US-RogerNeural \u00b7 Male"},{"id":"en-US-SteffanNeural","title":"en-US-SteffanNeural \u00b7 Male"},{"id":"en-ZA-LeahNeural","title":"en-ZA-LeahNeural \u00b7 Female"},{"id":"en-ZA-LukeNeural","title":"en-ZA-LukeNeural \u00b7 Male"}];
-const ELEVEN_VOICES = [
-  { id: "pNInz6obpgDQGcFmaJgB", title: "Adam" },
-  { id: "21m00Tcm4TlvDq8ikWAM", title: "Rachel" },
-  { id: "EXAVITQu4vr4xnSDxMaL", title: "Sarah" },
-  { id: "XB0fDUnXU5powFXDhCwa", title: "Charlotte" },
-  { id: "Xb7hH8XjIhnToksEHB7s", title: "Alice" },
-  { id: "XrExE9yKIg1WjnnlVkGX", title: "Matilda" },
-  { id: "jsCqWAovK2LkecY7zXl4", title: "Freya" },
-  { id: "pFZP5JQG7iQjIQuC4Bku", title: "Serena" },
-  { id: "oWAxZDx7w5VEj9dCyTzz", title: "Grace" },
-  { id: "ThT5KcBeYPX3keUQqHPh", title: "Dorothy" },
-  { id: "LcfcDJNUP1GQjkzn1xUU", title: "Emily" },
-  { id: "jBpfuIE2acCO8z3wKNLl", title: "Gigi" },
-  { id: "piTKgcLEGmPE4e6mEKli", title: "Nicole" },
-  { id: "z9fAnlkpzviPz146aGWa", title: "Glinda" },
-  { id: "MF3mGyEYCl7XYWbV9V6O", title: "Elli" },
-  { id: "AZnzlk1XvdvUeBnXmlld", title: "Domi" },
-  { id: "ErXwobaYiN019PkySvjV", title: "Antoni" },
-  { id: "VR6AewLTigWG4xSOukaG", title: "Arnold" },
-  { id: "TxGEqnHWrfWFTfGW9XjX", title: "Josh" },
-  { id: "yoZ06aMxZJJ28mfd3POQ", title: "Sam" },
-  { id: "CYw3kZ02Hs0563khs1Fj", title: "Dave" },
-  { id: "onwK4e9ZLuTAKqWW03F9", title: "Daniel" },
-  { id: "IKne3meq5aSn9XLyUdCD", title: "Charlie" },
-  { id: "SOYHLrjzK2X1ezoPC6cr", title: "Harry" },
-  { id: "TX3LPaxmHKxFdv7VOQHJ", title: "Liam" },
-  { id: "N2lVS1w4EtoT3dr4eOWO", title: "Callum" },
-  { id: "JBFqnCBsd6RMkjVDRZzb", title: "George" },
-  { id: "GBv7mTt0atIp3Br8iCZE", title: "Thomas" },
-  { id: "nPczCjzI2devNBz1zQrb", title: "Brian" },
-  { id: "iP95p4xoKVk53GoZ742B", title: "Chris" },
-];
-const ELEVEN_MODELS = [
-  { id: "eleven_multilingual_v2", title: "eleven_multilingual_v2" },
-  { id: "eleven_flash_v2_5", title: "eleven_flash_v2_5" },
-  { id: "eleven_flash_v2", title: "eleven_flash_v2" },
-  { id: "eleven_turbo_v2_5", title: "eleven_turbo_v2_5" },
-  { id: "eleven_v3", title: "eleven_v3" },
-  { id: "eleven_multilingual_v1", title: "eleven_multilingual_v1" },
-];
-const XAI_VOICES = [
-  { id: "eve", title: "eve · energetic, British" },
-  { id: "ara", title: "ara · warm, friendly" },
-  { id: "luna", title: "luna · gentle, assistant" },
-  { id: "celeste", title: "celeste · reassuring" },
-  { id: "aurora", title: "aurora · serene" },
-  { id: "liora", title: "liora · calm" },
-  { id: "iris", title: "iris · upbeat" },
-  { id: "carina", title: "carina · empathetic" },
-  { id: "altair", title: "altair · elegant" },
-  { id: "ursa", title: "ursa · warm" },
-  { id: "lumen", title: "lumen · articulate" },
-  { id: "helios", title: "helios · versatile" },
-  { id: "rigel", title: "rigel · professional, AU" },
-  { id: "leo", title: "leo · authoritative, British" },
-  { id: "rex", title: "rex · confident" },
-  { id: "sal", title: "sal · balanced" },
-  { id: "atlas", title: "atlas · commanding" },
-  { id: "perseus", title: "perseus · trustworthy" },
-  { id: "orion", title: "orion · cinematic" },
-  { id: "castor", title: "castor · easygoing" },
-  { id: "cosmo", title: "cosmo · curious" },
-  { id: "kepler", title: "kepler · inventive" },
-  { id: "helix", title: "helix · dynamic" },
-  { id: "zenith", title: "zenith · sharp" },
-  { id: "zagan", title: "zagan · dramatic" },
-  { id: "sirius", title: "sirius · playful" },
-  { id: "lux", title: "lux · calm, wise" },
-  { id: "naksh", title: "naksh · thoughtful, IN" },
-];
-const PIPER_VOICES = [
-  { id: "en_US-lessac-medium", title: "en_US-lessac-medium" },
-  { id: "en_US-lessac-high", title: "en_US-lessac-high" },
-  { id: "en_US-lessac-low", title: "en_US-lessac-low" },
-  { id: "en_US-amy-medium", title: "en_US-amy-medium" },
-  { id: "en_US-amy-low", title: "en_US-amy-low" },
-  { id: "en_US-hfc_female-medium", title: "en_US-hfc_female-medium" },
-  { id: "en_US-kristin-medium", title: "en_US-kristin-medium" },
-  { id: "en_US-kathleen-low", title: "en_US-kathleen-low" },
-  { id: "en_US-ljspeech-medium", title: "en_US-ljspeech-medium" },
-  { id: "en_US-ljspeech-high", title: "en_US-ljspeech-high" },
-  { id: "en_US-ryan-medium", title: "en_US-ryan-medium" },
-  { id: "en_US-ryan-high", title: "en_US-ryan-high" },
-  { id: "en_US-joe-medium", title: "en_US-joe-medium" },
-  { id: "en_US-john-medium", title: "en_US-john-medium" },
-  { id: "en_US-bryce-medium", title: "en_US-bryce-medium" },
-  { id: "en_US-norman-medium", title: "en_US-norman-medium" },
-  { id: "en_US-kusal-medium", title: "en_US-kusal-medium" },
-  { id: "en_US-danny-low", title: "en_US-danny-low" },
-  { id: "en_US-hfc_male-medium", title: "en_US-hfc_male-medium" },
-  { id: "en_US-arctic-medium", title: "en_US-arctic-medium" },
-  { id: "en_US-libritts-high", title: "en_US-libritts-high" },
-  { id: "en_US-libritts_r-medium", title: "en_US-libritts_r-medium" },
-  { id: "en_GB-cori-medium", title: "en_GB-cori-medium" },
-  { id: "en_GB-cori-high", title: "en_GB-cori-high" },
-  { id: "en_GB-alba-medium", title: "en_GB-alba-medium" },
-  { id: "en_GB-jenny_dioco-medium", title: "en_GB-jenny_dioco-medium" },
-  { id: "en_GB-southern_english_female-low", title: "en_GB-southern_english_female-low" },
-  { id: "en_GB-alan-medium", title: "en_GB-alan-medium" },
-  { id: "en_GB-northern_english_male-medium", title: "en_GB-northern_english_male-medium" },
-  { id: "en_GB-aru-medium", title: "en_GB-aru-medium" },
-  { id: "en_GB-semaine-medium", title: "en_GB-semaine-medium" },
-  { id: "en_GB-vctk-medium", title: "en_GB-vctk-medium" },
-];
-function ttsNeedsKey(provider) { return provider === "elevenlabs" || provider === "xai"; }
-function ttsCatalogSelect(field, current, items, placeholder) {
-  const known = items.some(o => o.id === current);
-  const opts = items.map(o => `<option value="${esc(o.id)}" ${current===o.id?"selected":""}>${esc(o.title)}</option>`).join("");
-  const hide = known || !current;
-  return `<select data-tts-pick="${field}">${opts}<option value="__custom__" ${!known && current ? "selected" : ""}>Custom…</option></select>
-          <input name="${field}" value="${esc(current || "")}" ${hide ? 'style="display:none"' : ""} placeholder="${esc(placeholder || "custom")}">`;
-}
-function ttsPlainSelect(field, current, items) {
-  const val = current || (items[0] && items[0].id) || "";
-  const opts = items.map(o => `<option value="${esc(o.id)}" ${val===o.id?"selected":""}>${esc(o.title)}</option>`).join("");
-  return `<select name="${field}">${opts}</select>`;
-}
-function ttsKeyField(provider, t) {
-  if (!ttsNeedsKey(provider)) return "";
-  const ph = t.has_key ? "saved on this space" : "paste API key";
-  const lab = provider === "elevenlabs" ? "ElevenLabs API key" : "xAI API key";
-  return `
-          <div class="field">
-            <label>${lab}</label>
-            <input name="api_key" type="password" autocomplete="off" value="" placeholder="${esc(ph)}">
-          </div>`;
-}
-function ttsExtra(provider, t) {
-  if (provider === "edge") return `
-          <div class="field">
-            <label>Voice</label>
-            ${ttsCatalogSelect("voice", t.voice || "en-US-AriaNeural", EDGE_VOICES, "en-XX-NameNeural")}
-          </div>`;
-  if (provider === "elevenlabs") return `
-          <div class="field">
-            <label>Voice</label>
-            ${ttsCatalogSelect("voice_id", t.voice_id || "pNInz6obpgDQGcFmaJgB", ELEVEN_VOICES, "account or library voice_id")}
-          </div>
-          <div class="field">
-            <label>Model</label>
-            ${ttsPlainSelect("model_id", t.model_id || "eleven_multilingual_v2", ELEVEN_MODELS)}
-          </div>
-          ${ttsKeyField(provider, t)}`;
-  if (provider === "xai") return `
-          <div class="field">
-            <label>Voice</label>
-            ${ttsCatalogSelect("voice_id", t.voice_id || "eve", XAI_VOICES, "custom clone id")}
-          </div>
-          ${ttsKeyField(provider, t)}`;
-  if (provider === "piper") return `
-          <div class="field">
-            <label>Voice</label>
-            ${ttsCatalogSelect("piper", t.piper || "en_US-lessac-medium", PIPER_VOICES, "/path/voice.onnx")}
-          </div>`;
-  if (provider === "neutts") return `
-          <div class="field">
-            <label>ref_audio</label>
-            <input name="ref_audio" value="${esc(t.ref_audio || "")}" placeholder="/opt/data/voices/lee.wav">
-          </div>`;
-  if (provider === "command") return `
-          <div class="field">
-            <label>Command</label>
-            <input name="command" value="${esc(t.command || "")}" placeholder="xtts --text {input_path} --out {output_path}">
-          </div>`;
-  return "";
-}
-function readTtsForm(form) {
-  const fd = new FormData(form);
-  return {
-    provider: String(fd.get("provider") || "edge"),
-    auto_tts: fd.get("auto_tts") === "on",
-    auto_tts_mode: String(fd.get("auto_tts_mode") || "all"),
-    voice: String(fd.get("voice") || ""),
-    voice_id: String(fd.get("voice_id") || ""),
-    model_id: String(fd.get("model_id") || ""),
-    piper: String(fd.get("piper") || ""),
-    ref_audio: String(fd.get("ref_audio") || ""),
-    command: String(fd.get("command") || ""),
-    api_key: String(fd.get("api_key") || ""),
-  };
-}
-function stashTtsForm(form) {
-  if (!form || !form.dataset.tts) return;
-  ttsDraft[form.dataset.tts] = readTtsForm(form);
-}
-function ttsPanel(s) {
-  const t = Object.assign(defaultTts(), s.tts || {}, ttsDraft[s.name] || {});
-  const opts = TTS_PROVIDERS.map(p => `<option value="${p.id}" ${t.provider===p.id?"selected":""}>${p.title}</option>`).join("");
-  return `
-    <details class="adv" open>
-      <summary>TTS</summary>
-      <div class="adv-body">
-      <form data-tts="${esc(s.name)}">
-        <div class="fields">
-          <div class="field">
-            <label>Provider</label>
-            <select name="provider" data-tts-provider="${esc(s.name)}">${opts}</select>
-          </div>
-          <div class="field">
-            <label>Speak replies</label>
-            <select name="auto_tts">
-              <option value="on" ${t.auto_tts?"selected":""}>on</option>
-              <option value="off" ${t.auto_tts?"":"selected"}>off</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>When</label>
-            <select name="auto_tts_mode">
-              <option value="all" ${t.auto_tts_mode!=="voice_only"?"selected":""}>all replies</option>
-              <option value="voice_only" ${t.auto_tts_mode==="voice_only"?"selected":""}>voice_only</option>
-            </select>
-          </div>
-          <div id="tts-extra">${ttsExtra(t.provider, t)}</div>
-        </div>
-        <div class="actions" style="margin:12px 0 0; justify-content: flex-start;">
-          <button type="button" class="btn icon" data-tts-preview="${esc(s.name)}" aria-label="Preview voice">${ic.speaker}</button><button type="submit" class="btn primary icon" aria-label="Save TTS">${ic.save}</button>
-        </div>
-      </form>
-      </div>
-    </details>`;
-}
-let ttsAudio = null;
-let ttsPreviewCtl = null;
-function stopTtsPreview() {
-  if (ttsAudio) { ttsAudio.pause(); ttsAudio.removeAttribute("src"); ttsAudio.load(); ttsAudio = null; }
-  if (ttsPreviewCtl) {
-    ttsPreviewCtl.disabled = false;
-    ttsPreviewCtl.innerHTML = ic.speaker;
-    ttsPreviewCtl.setAttribute("aria-label", "Preview voice");
-    ttsPreviewCtl = null;
-  }
-}
-function previewTts(name, btn) {
-  const form = btn.closest("form[data-tts]");
-  if (!form) return;
-  if (ttsPreviewCtl === btn && ttsAudio) { stopTtsPreview(); return; }
-  stopTtsPreview();
-  const body = readTtsForm(form);
-  if (body.provider !== "edge") {
-    toast("preview uses Edge · live would call " + body.provider);
-    return;
-  }
-  ttsPreviewCtl = btn;
-  btn.disabled = true;
-  fetch("/api/spaces/" + encodeURIComponent(name) + "/tts/preview", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(Object.assign({}, body, { text: "This is a preview of this space's voice." })),
-  }).then(async r => {
-    if (!r.ok) {
-      const t = await r.text();
-      let msg = t;
-      try { const j = JSON.parse(t); if (j.error) msg = j.error; } catch (_) {}
-      throw new Error(msg || r.status);
-    }
-    return r.blob();
-  }).then(blob => {
-    const url = URL.createObjectURL(blob);
-    ttsAudio = new Audio(url);
-    ttsAudio.onended = () => { URL.revokeObjectURL(url); stopTtsPreview(); };
-    btn.disabled = false;
-    btn.innerHTML = ic.stop;
-    btn.setAttribute("aria-label", "Stop preview");
-    return ttsAudio.play();
-  }).catch(err => { stopTtsPreview(); toast(String(err.message || err)); });
-}
-function saveTts(name, form) {
-  const s = spaces.find(x => x.name === name);
-  if (!s) return;
-  if (s.name === "gateway") { toast("cannot patch Slice 0 gateway config"); return; }
-  const body = readTtsForm(form);
-  if (!ttsNeedsKey(body.provider)) delete body.api_key;
-  else if (!body.api_key) delete body.api_key;
-  apiJson("/api/spaces/" + encodeURIComponent(s.name) + "/tts", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }).then(data => {
-    delete ttsDraft[name];
-    applySpaces(data);
-    toast("TTS saved on " + s.name + " · remount this space");
-    render();
-  }).catch(err => toast(String(err.message || err)));
 }
 function connectPanel(s) {
   const host = s.url.replace("https://", "");
@@ -2236,6 +1845,7 @@ function inspect(s, admin) {
       </div>
       <div class="pack">
         <button type="button" class="btn icon ${stopped ? "start" : "stop"}" ${s.owner ? "" : "disabled"} data-${stopped ? "toggle" : "stop"}="${s.name}" data-kind="space" aria-label="${stopped ? "Start" : "Stop"}">${stopped ? ic.play : ic.stop}</button>
+        ${mineIt || admin ? `<button type="button" class="btn icon" data-reset="${s.name}" aria-label="Reset Hermes">${ic.reset}</button>` : ""}
         ${mineIt || admin ? `<button type="button" class="btn danger icon" data-delete="${s.name}" data-kind="space" aria-label="Delete">${ic.trash}</button>` : ""}
         ${mineIt && !admin ? sizeReqBtn(s) : ""}${admin ? sizeSelect(s) : ""}
         ${mineIt || admin ? (s.updating ? `<button type="button" class="btn icon busy" disabled aria-label="Updating to ${esc(resolveHermes())}">${ic.get}</button>` : (imageDrift(s) && s.phase !== "provisioning" ? `<button type="button" class="btn icon" data-image="${s.name}" data-kind="space" aria-label="Update to ${esc(resolveHermes())}">${ic.get}</button>` : "")) : ""}
@@ -2245,7 +1855,7 @@ function inspect(s, admin) {
     </div>
     ${s.updating ? upgradePanel(s) : provisionPanel(s, SPACE_STEPS)}
     ${s.phase === "provisioning" && !s.updating ? "" : (mineIt || admin ? usagePanel(s) : spaceStats(s))}
-    ${mineIt ? connectPanel(s) : ""}${mineIt || admin ? ttsPanel(s) : ""}${mineIt || admin ? advanced(s) : `<p class="note">${s.note || "Owner sets this space up on Hermes Web."}</p>`}`;
+    ${mineIt ? connectPanel(s) : ""}${mineIt || admin ? "" : `<p class="note">${s.note || "Owner sets this space up on Hermes Web."}</p>`}`;
 }
 function renderSpaces() {
   const list = mine();
@@ -2652,8 +2262,6 @@ function render() {
   if ($("fleet").classList.contains("on")) renderFleet();
 }
 document.body.addEventListener("click", (e) => {
-  const prev = e.target.closest("[data-tts-preview]");
-  if (prev) { e.preventDefault(); previewTts(prev.dataset.ttsPreview, prev); return; }
   const t = e.target.closest("[data-tab],[data-pick],[data-toggle],[data-stop],[data-stop-confirm],[data-open],[data-copy],[data-request],[data-filter],[data-audit],[data-back],[data-theme-cycle],[data-attach],[data-attach-done],[data-oauth-close],[data-deeplink],[data-logout],[data-signin],[data-delete],[data-delete-confirm],[data-spin],[data-w-pick],[data-w-start],[data-kill],[data-size-req],[data-size-req-ok],[data-size-ok],[data-size-no],[data-audit-detail],[data-set-default],[data-set-openai],[data-reset],[data-reset-ok],[data-rep],[data-image],[data-image-ok],[data-image-all],[data-image-all-ask]");
   if (!t) {
     if (e.target.id === "oauth") closeOauth();
@@ -2785,8 +2393,6 @@ document.body.addEventListener("click", (e) => {
   else if (t.dataset.deeplink) { window.location.href = t.dataset.deeplink; toast("opening Desktop"); }
 });
 document.body.addEventListener("input", (e) => {
-  const ttsIn = e.target.closest("form[data-tts]");
-  if (ttsIn) stashTtsForm(ttsIn);
   const url = e.target.closest("[data-openai-url]");
   if (url) { openaiForm.url = url.value; scheduleOpenaiProbe(); paintOpenai(); return; }
   const key = e.target.closest("[data-openai-key]");
@@ -2806,26 +2412,6 @@ document.body.addEventListener("change", (e) => {
         .catch(err => toast(String(err.message || err)));
     }
   }
-  const ttsPick = e.target.closest("[data-tts-pick]");
-  if (ttsPick) {
-    const form = ttsPick.closest("form[data-tts]");
-    const inp = form && form.querySelector('[name="' + ttsPick.dataset.ttsPick + '"]');
-    if (inp) {
-      if (ttsPick.value === "__custom__") { inp.style.display = ""; inp.focus(); }
-      else { inp.style.display = "none"; inp.value = ttsPick.value; }
-    }
-    if (form) stashTtsForm(form);
-  }
-  const ttsProv = e.target.closest("[data-tts-provider]");
-  if (ttsProv) {
-    const form = ttsProv.closest("form[data-tts]");
-    const extra = form && form.querySelector("#tts-extra");
-    const s = spaces.find(x => x.name === ttsProv.dataset.ttsProvider);
-    if (extra && s) extra.innerHTML = ttsExtra(ttsProv.value, Object.assign(defaultTts(), s.tts || {}, ttsDraft[s.name] || {}, { provider: ttsProv.value }));
-    if (form) stashTtsForm(form);
-  }
-  const ttsForm = e.target.closest("form[data-tts]");
-  if (ttsForm && !ttsProv && !ttsPick) stashTtsForm(ttsForm);
   const def = e.target.closest("[data-default-space]");
   if (def) setDefault(def.dataset.defaultSpace, def.value);
   const openaiSel = e.target.closest("[data-openai-model]");
@@ -2859,11 +2445,9 @@ document.body.addEventListener("change", (e) => {
 });
 document.body.addEventListener("submit", (e) => {
   if (e.target.closest("form[data-sizes],form[data-worker]")) { e.preventDefault(); return; }
-  const form = e.target.closest("form[data-cfg],form[data-tts],form[data-worker],form[data-worker-new],form[data-admin-size]");
+  const form = e.target.closest("form[data-worker],form[data-worker-new],form[data-admin-size]");
   if (!form) return;
   e.preventDefault();
-  if (form.dataset.tts) { saveTts(form.dataset.tts, form); return; }
-  if (form.dataset.cfg) { saveCfg(form.dataset.cfg, form); return; }
   if (form.dataset.adminSize) {
     const s = spaces.find(x => x.name === form.dataset.adminSize);
     const w = workers.find(x => x.name === form.dataset.adminSize);

@@ -206,20 +206,23 @@ mod tests {
     }
 
     #[test]
-    fn chrome_reset_model_under_advanced() {
+    fn chrome_reset_hermes() {
         assert!(HTML.contains("function extraSpaces()"));
         assert!(HTML.contains("const list = mine();"));
         assert!(HTML.contains("const pick = mine();"));
         assert!(!HTML.contains("isAdmin ? extraSpaces() : mine()"));
-        assert!(HTML.contains("Reset Model"));
+        assert!(HTML.contains("Reset Hermes"));
+        assert!(HTML.contains("aria-label=\"Reset Hermes\""));
+        assert!(HTML.contains("${ic.reset}"));
         assert!(HTML.contains("data-reset"));
         assert!(HTML.contains("function confirmReset"));
         assert!(HTML.contains("function resetModel"));
         assert!(HTML.contains("JSON.stringify({ model: \"-\", provider: \"\" })"));
-        assert!(HTML.contains("justify-content: space-between;"));
-        assert!(HTML.contains("${modelSelect(s)}"));
-        assert!(HTML.contains("s.llm.cloned || s.llm.attached"));
-        assert!(HTML.contains("mineIt || admin ? advanced(s)"));
+        assert!(HTML.contains("Restores clone-template"));
+        assert!(!HTML.contains("Reset Model"));
+        assert!(!HTML.contains("${modelSelect(s)}"));
+        assert!(!HTML.contains("mineIt || admin ? advanced(s)"));
+        assert!(!HTML.contains("mineIt || admin ? ttsPanel"));
         assert!(!HTML.contains("data-tab=\"models\""));
         assert!(!HTML.contains("function modelSpaces()"));
         assert!(!HTML.contains("const list = modelSpaces();"));
@@ -233,39 +236,32 @@ mod tests {
     }
 
     #[test]
-    fn chrome_tts_fold_and_audit_size_select() {
-        assert!(HTML.contains("<summary>TTS</summary>"));
-        assert!(HTML.contains("data-tts="));
-        assert!(HTML.contains("function ttsPanel("));
-        assert!(HTML.contains("function saveTts("));
-        assert!(HTML.contains("/tts\""));
-        assert!(HTML.contains("ttsDraft"));
-        assert!(HTML.contains("data-tts-pick"));
-        assert!(HTML.contains("en-US-AriaNeural"));
-        assert!(HTML.contains("en-IE-EmilyNeural"));
-        assert!(HTML.contains("pNInz6obpgDQGcFmaJgB"));
-        assert!(HTML.contains("eleven_multilingual_v2"));
-        assert!(HTML.contains("aria-label=\"Save TTS\""));
-        assert!(HTML.contains("aria-label=\"Save config\""));
-        assert!(HTML.contains("ic.save"));
+    fn chrome_inspect_drops_tts_and_advanced() {
+        assert!(!HTML.contains("<summary>TTS</summary>"));
+        assert!(!HTML.contains("<summary>Advanced</summary>"));
+        assert!(!HTML.contains("data-tts="));
+        assert!(!HTML.contains("function ttsPanel("));
+        assert!(!HTML.contains("function saveTts("));
+        assert!(!HTML.contains("data-tts-pick"));
+        assert!(!HTML.contains("aria-label=\"Save TTS\""));
+        assert!(!HTML.contains("aria-label=\"Save config\""));
+        assert!(!HTML.contains("<label>Personality</label>"));
+        assert!(!HTML.contains("defaultTts"));
         assert!(HTML.contains("function sizeSelect(s)"));
         assert!(HTML.contains("select[data-admin-size]"));
         assert!(HTML.contains("${admin ? sizeSelect(s) : \"\"}"));
         assert!(!HTML.contains("${admin ? sizeControls(s, true) : \"\"}"));
-        assert!(HTML.contains("tts:\\n"));
-        assert!(HTML.contains("auto_tts:"));
         assert!(!HTML.contains("const MOCK"));
         assert!(!HTML.contains("MOCK_SEED"));
     }
 
     #[test]
-    fn chrome_tts_preview_speaker() {
-        assert!(HTML.contains("data-tts-preview"));
-        assert!(HTML.contains("function previewTts("));
-        assert!(HTML.contains("Preview voice"));
-        assert!(HTML.contains("ic.speaker"));
-        assert!(HTML.contains("/tts/preview"));
-        assert!(HTML.contains("Stop preview"));
+    fn chrome_inspect_drops_tts_preview() {
+        assert!(!HTML.contains("data-tts-preview"));
+        assert!(!HTML.contains("function previewTts("));
+        assert!(!HTML.contains("Preview voice"));
+        assert!(!HTML.contains("/tts/preview"));
+        assert!(!HTML.contains("Stop preview"));
         assert!(!HTML.contains("classList.add(\"busy\")"));
     }
 }
