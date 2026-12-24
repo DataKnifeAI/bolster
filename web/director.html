@@ -213,13 +213,6 @@
   }
   .upgrade-status.flash { animation: status-in .28s ease; }
   @keyframes status-in { from { opacity: .35; transform: translateY(3px); } to { opacity: 1; transform: none; } }
-  .upgrade-track { height: 3px; overflow: hidden; background: var(--border); border-radius: 99px; width: min(220px, 100%); }
-  .upgrade-track b {
-    display: block; height: 100%; width: 12%;
-    background: var(--accent);
-    border-radius: 99px;
-    transition: width 0.45s ease;
-  }
   .progress { height: 3px; overflow: hidden; background: var(--border); border-radius: 99px; margin: 10px 0 14px; }
   .progress i { display: block; height: 100%; width: 34%; background: var(--midground); animation: bar 1.15s ease-in-out infinite; }
   @keyframes bar { 0% { transform: translateX(-130%); } 100% { transform: translateX(400%); } }
@@ -806,17 +799,17 @@ function markRestarting(name) {
 function applyUpdating(x) {
   if (!updatingAt[x.name]) return x;
   const age = Date.now() - updatingAt[x.name];
-  if (age > 90000) {
+  x._mode = updatingMode[x.name] || "upgrade";
+  if (x.phase !== "provisioning" && age > restoreMs(x) + 30000) {
     clearUpdating(x.name);
     x.updating = false;
     return x;
   }
   const target = resolveHermes();
-  x._mode = updatingMode[x.name] || "upgrade";
   const ready = x._mode === "restart"
     ? x.phase === "running"
     : imageTag(x.image) === target && (x.phase === "running" || x.phase === "stopped");
-  if (ready && age > 2000) {
+  if (ready && age > 2000 && age >= restoreMs(x) * 0.85) {
     clearUpdating(x.name);
     x.updating = false;
     return x;
@@ -829,10 +822,13 @@ function applyUpdating(x) {
 function hydrate(s) {
   const x = blankSpace(s);
   x.yaml = x.yaml || yamlFor(x);
+  noteReady(x);
   return applyUpdating(x);
 }
 function hydrateWorker(w) {
-  return applyUpdating(blankWorker(w));
+  const x = blankWorker(w);
+  noteReady(x);
+  return applyUpdating(x);
 }
 async function apiJson(path, opt) {
   const r = await fetch(path, Object.assign({ credentials: "same-origin" }, opt || {}));
@@ -873,7 +869,8 @@ function imageDrift(s) {
 }
 function spaceSub(x) {
   if (x.updating) return provisionStepLabel(x, updateSteps(x));
-  if (x.phase === "provisioning") return provisionStepLabel(x, stepsFor(x));
+  if (isFirstCreate(x)) return provisionStepLabel(x, stepsFor(x));
+  if (x.phase === "provisioning") return provisionStepLabel(x, updateSteps(x));
   return "";
 }
 async function loadWorkers() {
@@ -906,8 +903,20 @@ let auditPick = "";
 let oauthTimer = 0;
 let signedIn = false;
 let createBusy = false;
+const seenReady = {};
+function noteReady(obj) {
+  if (!obj || !obj.name) return;
+  if (obj.phase === "running" || obj.phase === "stopped" || obj.pvc === "bound" || obj.pvc === "cluster" || obj.persist === true) {
+    seenReady[obj.name] = true;
+  }
+}
+function isFirstCreate(obj) {
+  if (!obj || obj.kind === "template" || obj.updating) return false;
+  if (seenReady[obj.name]) return false;
+  return obj.phase === "provisioning";
+}
 function spaceCreating() {
-  return spaces.some(s => s.kind !== "template" && s.phase === "provisioning" && !s.updating);
+  return spaces.some(s => s.kind !== "template" && isFirstCreate(s));
 }
 function createInFlight() { return createBusy || spaceCreating(); }
 let spacesPollTimer = 0;
@@ -1353,9 +1362,11 @@ function createStep(obj, steps) {
   if (bound) return 1;
   return 0;
 }
+function restoreMs(obj) {
+  return obj && obj._mode === "restart" ? 120000 : 240000;
+}
 function provisionPanel(obj, steps) {
-  if (!obj) return "";
-  if (obj.updating || obj.phase !== "provisioning") return "";
+  if (!obj || !isFirstCreate(obj)) return "";
   const n = createStep(obj, steps);
   return `<div class="progress" role="progressbar" aria-valuetext="${esc(steps[Math.min(n, steps.length-1)] || "Creating")}"><i></i></div>
     <ol class="steps">${steps.map((lab,i) => `<li class="${i < n ? "ok" : i===n ? "on" : ""}">${esc(lab)}</li>`).join("")}</ol>`;
@@ -1384,7 +1395,6 @@ function upgradePanel(obj) {
     <div class="upgrade-h">${head}</div>
     ${hermesMascot()}
     <p class="upgrade-status" aria-live="polite">${esc(label)}</p>
-    <div class="upgrade-track" role="progressbar" aria-valuetext="${esc(label)}"><b style="width:${upgradePct(n)}%"></b></div>
   </div>`;
 }
 async function waitUntil(kind, name) {
@@ -1855,6 +1865,7 @@ function spaceStats(s) {
   </div>`;
 }
 function inspect(s, admin) {
+  if (s) applyUpdating(s);
   const mineIt = s.owner === me;
   const stopped = s.phase === "stopped";
   const pending = pendingReq("space", s.name);
@@ -1877,7 +1888,7 @@ function inspect(s, admin) {
         ${pending ? `<span class="tag">${pending.to} pending</span>` : ""}
       </div>
     </div>`}
-    ${s.updating ? upgradePanel(s) : provisionPanel(s, SPACE_STEPS)}
+    ${s.updating ? upgradePanel(s) : isFirstCreate(s) ? provisionPanel(s, SPACE_STEPS) : ""}
     ${s.updating || s.phase === "provisioning" ? "" : (mineIt || admin ? usagePanel(s) : spaceStats(s))}
     ${s.updating || s.phase === "provisioning" ? "" : (mineIt ? connectPanel(s) : "")}${!s.updating && !(mineIt || admin) ? `<p class="note">${s.note || "Owner sets this space up on Hermes Web."}</p>` : ""}`;
 }
@@ -1993,8 +2004,10 @@ function renderAudit() {
           </div>
         </details>
       </div>
-      <div class="inspect" data-for="${s ? esc(s.name) : ""}" data-phase="${s ? esc(s.phase) : ""}">${s ? inspect(s, true) : '<p class="note">No spaces on this cluster yet.</p>'}</div>
+      <div class="inspect" data-for="${s ? s.name : ""}" data-phase="${s ? s.phase : ""}">${s ? inspect(s, true) : '<p class="note">No spaces on this cluster yet.</p>'}</div>
     </div>`;
+  const listEl = pane.querySelector(".list");
+  if (listEl) listEl.dataset.names = namesKey(rows);
   const box = pane.querySelector(".inspect");
   applyFolds(box, folds);
   if (box) box.scrollTop = scroll;
@@ -2090,7 +2103,7 @@ function inspectWorker(w) {
         ${imageDrift(w) && w.phase !== "provisioning" ? `<span class="tag">update available</span>` : ""}
       </div>
     </div>`}
-    ${w.updating ? upgradePanel(w) : provisionPanel(w, WORKER_STEPS)}
+    ${w.updating ? upgradePanel(w) : isFirstCreate(w) ? provisionPanel(w, WORKER_STEPS) : ""}
     ${w.updating || w.phase === "provisioning" ? "" : `<div class="stats">
       ${statsGroup("Worker", [
         ["Status", `<span class="st ${w.phase}">${w.phase}</span>`],
@@ -2163,11 +2176,11 @@ function patchUpgrade(root, obj) {
     const at = actions && actions.nextSibling;
     [...wrap.childNodes].forEach(node => root.insertBefore(node, at || root.firstChild));
     box = root.querySelector(".upgrade");
+  } else {
+    const vid = box.querySelector("video");
+    if (vid && vid.paused) vid.play().catch(() => {});
   }
-  const b = box && box.querySelector(".upgrade-track b");
-  if (b) b.style.width = upgradePct(n) + "%";
-  const track = box && box.querySelector(".upgrade-track");
-  if (track) track.setAttribute("aria-valuetext", label);
+  root.querySelectorAll(".progress, ol.steps, .upgrade-track").forEach(n => n.remove());
   const fromEl = box && box.querySelector(".from");
   if (fromEl) fromEl.textContent = obj._from || imageTag(obj.image);
   const toEl = box && box.querySelector(".to");
@@ -2182,7 +2195,7 @@ function patchUpgrade(root, obj) {
 }
 function patchProvision(root, obj, steps) {
   if (!root) return;
-  if (!obj || obj.updating || obj.phase !== "provisioning") return;
+  if (!isFirstCreate(obj)) return;
   const n = createStep(obj, steps);
   const label = steps[Math.min(n, steps.length - 1)] || "Creating";
   let bar = root.querySelector(".progress");
@@ -2231,6 +2244,8 @@ function patchList(pane, items, selectedName, pickAttr, labelFn, subFn) {
   return true;
 }
 function patchLive() {
+  spaces.forEach(applyUpdating);
+  workers.forEach(applyUpdating);
   const on = document.querySelector(".pane.on");
   if (!on) { render(); return; }
   if (on.id === "spaces") {
@@ -2248,7 +2263,7 @@ function patchLive() {
         if (!box.querySelector(".upgrade")) { renderSpaces(); return; }
         patchUpgrade(box, s);
       } else if (box.querySelector(".upgrade")) { renderSpaces(); return; }
-      else if (s.phase === "provisioning") patchProvision(box, s, stepsFor(s));
+      else if (isFirstCreate(s)) patchProvision(box, s, stepsFor(s));
       else if (wasPhase === "provisioning") { renderSpaces(); return; }
       else patchUsageRoot(box, s);
       box.dataset.phase = s.phase;
@@ -2269,14 +2284,42 @@ function patchLive() {
         if (!box.querySelector(".upgrade")) { renderFleet(); return; }
         patchUpgrade(box, w);
       } else if (box.querySelector(".upgrade")) { renderFleet(); return; }
-      else if (w.phase === "provisioning") patchProvision(box, w, WORKER_STEPS);
+      else if (isFirstCreate(w)) patchProvision(box, w, WORKER_STEPS);
       else if (wasPhase === "provisioning") { renderFleet(); return; }
       else patchUsageRoot(box, w);
       box.dataset.phase = w.phase;
     }
     return;
   }
-  if (on.id === "audit") { renderAudit(); return; }
+  if (on.id === "audit") {
+    const rows = spaces.filter(s => s.kind !== "template" && (auditFilter === "all" || s.phase === auditFilter));
+    const s = rows.find(x => x.name === auditPick) || rows[0];
+    if (s) auditPick = s.name;
+    const box = on.querySelector(".inspect");
+    const wasPhase = box && box.dataset.phase;
+    const sub = (x) => {
+      const bits = [x.owner || "—", x.size, imageTag(x.image) || "—"];
+      const live = spaceSub(x);
+      if (live) bits.push(live);
+      else if (imageDrift(x)) bits.push("update available");
+      return bits.join(" · ");
+    };
+    if (!box || box.dataset.for !== (s ? s.name : "") || !patchList(on, rows, auditPick, "data-audit", displayName, sub)) {
+      renderAudit();
+      return;
+    }
+    if (s) {
+      if (s.updating) {
+        if (!box.querySelector(".upgrade")) { renderAudit(); return; }
+        patchUpgrade(box, s);
+      } else if (box.querySelector(".upgrade")) { renderAudit(); return; }
+      else if (isFirstCreate(s)) patchProvision(box, s, stepsFor(s));
+      else if (wasPhase === "provisioning") { renderAudit(); return; }
+      else patchUsageRoot(box, s);
+      box.dataset.phase = s.phase;
+    }
+    return;
+  }
 }
 function render() {
   applySessionChrome();

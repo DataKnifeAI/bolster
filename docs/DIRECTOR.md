@@ -106,8 +106,10 @@ Inspect packs: Hermes Web / Copy URL, then start/stop, Reset Hermes, delete, req
 (larger sets only), plus Update when the instance is behind the resolved Hermes
 tag. Packs, stats, metrics, Connect, and Settings hide while an image update or
 start/restart is in flight; those reuse the upgrade mascot card (Restart, or
-from-tag → to-tag). The bouncing create bar is first create only. The Update
-icon does not spin. Size lives in Space stats (not Host / Runtime). List titles are **Hermes
+from-tag → to-tag) plus the current phase line (Pull image → Restart instance →
+Health check; restart skips pull). No fill bar, no step list. The bouncing
+create bar is first create only. Inspect `data-for` is the raw 5-hex name so
+`patchLive` can match `dataset.for` without remounting the mascot. The Update icon does not spin. Size lives in Space stats (not Host / Runtime). List titles are **Hermes
 \<hash\>** (space, no dash) with a phase dot. Authentik App names match.
 Backend slug stays `hermes-<hash>`. Stop/Delete confirm as **Stop Space** /
 **Delete Space** (Worker on Fleet). Delete: *You will lose your data on …* plus
