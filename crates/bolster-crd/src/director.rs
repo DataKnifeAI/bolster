@@ -264,4 +264,32 @@ mod tests {
         assert!(!HTML.contains("Stop preview"));
         assert!(!HTML.contains("classList.add(\"busy\")"));
     }
+
+    #[test]
+    fn chrome_start_and_upgrade_reuse_mascot() {
+        assert!(HTML.contains("function markRestarting"));
+        assert!(HTML.contains("const updatingMode = {}"));
+        assert!(HTML.contains("updatingMode[name] = \"restart\""));
+        assert!(HTML.contains("const RESTART_STEPS"));
+        assert!(HTML.contains("function updateSteps"));
+        assert!(HTML.contains("obj._mode === \"restart\""));
+        assert!(HTML.contains("<span class=\"to\">Restart</span>"));
+        assert!(HTML.contains("if (s.phase === \"stopped\") markRestarting(name)"));
+        assert!(HTML.contains("s.phase === \"provisioning\" && !s.updating"));
+        assert!(HTML.contains("s.updating ? \"\" : `<div class=\"actions\">"));
+        assert!(HTML.contains("w.updating ? \"\" : `<div class=\"actions\">"));
+        assert!(HTML.contains(
+            "s.updating || s.phase === \"provisioning\" ? \"\" : (mineIt || admin ? usagePanel(s)"
+        ));
+        assert!(HTML.contains(
+            "w.updating || w.phase === \"provisioning\" ? \"\" : `<div class=\"stats\">"
+        ));
+        assert!(HTML.contains(".btn.primary.icon.busy svg { animation: pluspin"));
+        assert!(!HTML.contains(".btn.icon.busy svg { animation: pluspin"));
+        assert!(!HTML.contains("class=\"btn icon busy\""));
+        assert!(HTML.contains("const steps = updateSteps(obj)"));
+        assert!(!HTML.contains("const MOCK"));
+        assert!(!HTML.contains("MOCK_SEED"));
+        assert!(!HTML.contains("MOCK_PLAY"));
+    }
 }

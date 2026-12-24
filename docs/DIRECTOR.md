@@ -104,7 +104,10 @@ centered in the aside footer.
 
 Inspect packs: Hermes Web / Copy URL, then start/stop, Reset Hermes, delete, request-increase
 (larger sets only), plus Update when the instance is behind the resolved Hermes
-tag. Size lives in Space stats (not Host / Runtime). List titles are **Hermes
+tag. Packs, stats, metrics, Connect, and Settings hide while an image update or
+start/restart is in flight; those reuse the upgrade mascot card (Restart, or
+from-tag → to-tag). The bouncing create bar is first create only. The Update
+icon does not spin. Size lives in Space stats (not Host / Runtime). List titles are **Hermes
 \<hash\>** (space, no dash) with a phase dot. Authentik App names match.
 Backend slug stays `hermes-<hash>`. Stop/Delete confirm as **Stop Space** /
 **Delete Space** (Worker on Fleet). Delete: *You will lose your data on …* plus
